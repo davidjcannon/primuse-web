@@ -1,0 +1,18 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+html[data-tv-mode] :is(button,input,select,textarea,a[href],summary,[tabindex]):focus{
+  outline:3px solid #baf7cd;outline-offset:3px;scroll-margin:8px;
+}
+html[data-tv-mode] button:focus{box-shadow:0 0 0 5px #172b23}
+html[data-tv-mode] .tv-mode-button[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
+@media(min-width:950px){
+  html[data-tv-mode] .app{grid-template-columns:250px minmax(0,1fr) auto}
+  html[data-tv-mode] .sidebar{padding:28px 20px;font-size:1.12rem}
+  html[data-tv-mode] .sidebar nav button{min-height:52px}
+  html[data-tv-mode] .content{padding:24px 32px}
+  html[data-tv-mode] .album-grid{grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:22px}
+  html[data-tv-mode] .track{min-height:72px}
+  html[data-tv-mode] .player{padding:16px 24px}
+  html[data-tv-mode] .controls button{min-width:48px;min-height:48px}
+  html[data-tv-mode] .track .icon-button{min-width:44px;min-height:44px}
+  html[data-tv-mode] .login-card{max-width:520px}
+}
