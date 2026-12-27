@@ -3,7 +3,8 @@ import {useEffect,useRef,useState} from 'react';
 import {request} from './api.ts';
 import './tag-preview.css';
 import {fields,tagLabels as labels,customName,type Field,type Values,type CustomTag} from '../core/tag-fields.ts';
-type Result={id:string;revision:string;before:Values;after:Values;sourceSize:number;proposalSize:number;verified:boolean;beforeCustom:CustomTag[];afterCustom:CustomTag[];customOmitted:number};
+type Result={id:string;revision:string;before:Values;after:Values;sourceSize:number;proposalSize:number;verified:boolean;beforeCustom:CustomTag[];afterCustom:CustomTag[];customOmitted:number;token?:string;readOnly?:boolean};
+type SaveResult={saved:true;transaction:string;revision:string;rescanRequested:boolean};
 const empty=():Record<Field,string>=>Object.fromEntries(fields.map(f=>[f,''])) as Record<Field,string>;
 type CustomDraft={name:string;value:string};
 const lines=(text:string)=>text.split('\n').filter(s=>s.trim());
@@ -12,10 +13,12 @@ export function TagPreviewPanel({id}:{id:string}){
   const [loaded,setLoaded]=useState<Result|null>(null),[proposed,setProposed]=useState<Result|null>(null),[draft,setDraft]=useState(empty),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const pending=useRef<AbortController|null>(null);
   const [newGenre,setNewGenre]=useState('');
+  const [confirmed,setConfirmed]=useState(false),[rescan,setRescan]=useState(true),[saved,setSaved]=useState<SaveResult|null>(null);
+  useEffect(()=>setConfirmed(false),[proposed]);
   const [custom,setCustom]=useState<CustomDraft[]>([]),[newTag,setNewTag]=useState(''),[tagError,setTagError]=useState('');
-  useEffect(()=>{setLoaded(null);setProposed(null);setDraft(empty());setNewGenre('');setCustom([]);setNewTag('');setTagError('');setError('');setBusy(false);return()=>{pending.current?.abort();pending.current=null;};},[id]);
+  useEffect(()=>{setLoaded(null);setProposed(null);setDraft(empty());setNewGenre('');setCustom([]);setNewTag('');setTagError('');setError('');setBusy(false);setSaved(null);return()=>{pending.current?.abort();pending.current=null;};},[id]);
   async function run(preview:boolean){
-    pending.current?.abort();const c=new AbortController();pending.current=c;setError('');setProposed(null);setBusy(true);
+    pending.current?.abort();const c=new AbortController();pending.current=c;setError('');setProposed(null);setSaved(null);setBusy(true);
     try{
       const query=new URLSearchParams({id});
       let result:Result;
@@ -39,6 +42,16 @@ export function TagPreviewPanel({id}:{id:string}){
     }catch(e){if(!c.signal.aborted)setError(e instanceof Error?e.message:'Unable to preview tags.');}
     finally{if(!c.signal.aborted)setBusy(false);}
   }
+  async function save(){
+    if(!confirmed||!proposed?.token||busy)return;
+    const token=proposed.token;
+    setBusy(true);setError('');setConfirmed(false);setProposed(null);
+    try{
+      const result=await request<SaveResult>('metadata/tags/apply?'+new URLSearchParams({id}),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token,confirm:true,rescan})});
+      setSaved(result);setLoaded(null);
+    }catch(e){setError((e instanceof Error?e.message:'Save outcome unknown.')+' Check the backup journal before retrying.');setLoaded(null);}
+    finally{setBusy(false);}
+  }
   function appendGenre(){
     const value=newGenre.trim();if(!value||/[\x00-\x1f\x7f]/.test(value))return;
     setDraft(d=>{const current=d.genres.split('\n').filter(x=>x.trim());return current.some(x=>x.trim().toLowerCase()===value.toLowerCase())?d:{...d,genres:[...current,value].join('\n')};});
@@ -55,7 +68,7 @@ export function TagPreviewPanel({id}:{id:string}){
   const renderField=(field:Field)=><label key={field}>{labels[field]}<textarea aria-label={labels[field]} placeholder={field==='trackNumber'||field==='discNumber'?'e.g. 3/12':undefined} value={draft[field]} disabled={busy} maxLength={4096} rows={field==='genres'?3:1} onChange={e=>{setDraft(d=>({...d,[field]:e.target.value}));setProposed(null);}}/></label>;
   const customDiff=proposed?[...new Set([...proposed.beforeCustom.map(t=>t.name),...proposed.afterCustom.map(t=>t.name)])].map(name=>({name,before:proposed.beforeCustom.find(t=>t.name===name)?.values??[],after:proposed.afterCustom.find(t=>t.name===name)?.values??[]})).filter(t=>JSON.stringify(t.before)!==JSON.stringify(t.after)):[];
   return <div className="tag-preview-panel">
-    <p>Read tags and verify proposed changes on a temporary copy. Your library file is not changed.</p>
+    <p>Read tags and verify proposed changes on a temporary copy. No library file changes until a confirmed save.</p>
     <button disabled={busy} onClick={()=>void run(false)}>{loaded?'Reload embedded tags':'Load embedded tags'}</button>
     {loaded?.id===id&&<form className="tag-preview-form" onSubmit={e=>{e.preventDefault();void run(true);}}>
       <small>One value per line. To add a genre, keep the existing values and add another line.</small>
@@ -71,11 +84,13 @@ export function TagPreviewPanel({id}:{id:string}){
       </section>
       <button className="primary" disabled={busy}>Verify proposed tags</button>
     </form>}
-    {busy&&<p role="status">Checking tags…</p>}
+    {busy&&<p role="status">Checking tags or saving… Do not close during a save.</p>}
+    {saved&&<p role="status">Saved and verified. Backup transaction: {saved.transaction}. {saved.rescanRequested?'Navidrome rescan requested.':'Rescan not requested or unavailable; scan Navidrome before reloading.'}</p>}
     {error&&<p className="error" role="alert">{error}</p>}
     {proposed?.id===id&&proposed.verified&&<div role="status"><p>Proposal verified. Media data and unrelated readable tags are unchanged. No library file was written.</p>
       <dl>{fields.filter(f=>JSON.stringify(proposed.before[f])!==JSON.stringify(proposed.after[f])).map(f=><div key={f}><dt>{labels[f]}</dt><dd>{proposed.before[f].join(', ')||'(empty)'} → {proposed.after[f].join(', ')||'(empty)'}</dd></div>)}{customDiff.map(t=><div key={t.name}><dt>{t.name}</dt><dd>{t.before.join(', ')||'(empty)'} → {t.after.join(', ')||'(empty)'}</dd></div>)}</dl>
-      <small>Temporary copy: {proposed.proposalSize.toLocaleString()} bytes. Applying changes is not enabled yet.</small></div>}
+      <small>Temporary copy: {proposed.proposalSize.toLocaleString()} bytes. {!proposed.token&&'Applying changes is not enabled for this proposal.'}</small>
+      {proposed.token&&<section aria-label="Save to music file"><p>The original is backed up and the replacement verified. Stop other tag editors first.</p><label><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/> I confirm writing these tags to the original music file.</label><label><input type="checkbox" checked={rescan} disabled={busy} onChange={e=>setRescan(e.target.checked)}/> Request Navidrome rescan after save</label><button className="primary" type="button" disabled={!confirmed||busy} onClick={()=>void save()}>Save to music file</button></section>}</div>}
   </div>;
 }
 

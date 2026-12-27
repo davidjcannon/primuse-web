@@ -49,13 +49,13 @@ function safeOrigin(req: IncomingMessage) {
   }
 }
 
-export function createApp(options: {navidromeURL: string; secureCookie?: boolean; frontendRoot?: string; canvasBridgeURL?: string; pathMapping?: PathMappingConfig; loopbackOnly?: boolean; tagPreview?: boolean}) {
+export function createApp(options: {navidromeURL: string; secureCookie?: boolean; frontendRoot?: string; canvasBridgeURL?: string; pathMapping?: PathMappingConfig; loopbackOnly?: boolean; tagPreview?: boolean; tagBackupRoot?:string}) {
   const upstream = new Navidrome(options.navidromeURL);
   const sessions = new Sessions();
   const motion=options.canvasBridgeURL?new MotionBridge(options.canvasBridgeURL):null;
   const scrobbles = new ScrobbleLedger();
   const pathMapping=options.pathMapping?new PathMapping(options.pathMapping):null;
-  const tagPreview=options.tagPreview&&pathMapping?new TagPreview(pathMapping):null;
+  const tagPreview=options.tagPreview&&pathMapping?new TagPreview(pathMapping,options.tagBackupRoot):null;
   // Global bounded login protection, not based on untrusted forwarding headers.
   let loginWindow = Date.now(), loginAttempts = 0;
   const secure = options.secureCookie ?? true;
@@ -96,7 +96,8 @@ export function createApp(options: {navidromeURL: string; secureCookie?: boolean
       if (!auth) throw new HttpError(401,'Sign in required');
       if (req.method === 'POST') {
         switch(url.pathname) {
-          case '/api/metadata/tags/preview':{if(!tagPreview)throw new HttpError(404,'Tag preview is disabled');return send(res,200,await tagPreview.read(upstream,auth,idParam(url.searchParams),await readJSON(req)));}
+          case '/api/metadata/tags/preview':{if(!tagPreview)throw new HttpError(404,'Tag preview is disabled');return send(res,200,await tagPreview.read(upstream,auth,idParam(url.searchParams),await readJSON(req),currentId));}
+          case '/api/metadata/tags/apply':{if(!tagPreview?.writable)throw new HttpError(404,'Tag saving is disabled');return send(res,200,await tagPreview.apply(upstream,auth,idParam(url.searchParams),currentId!,await readJSON(req)));}
           case '/api/favorite':return send(res,200,await setFavorite(upstream,auth,await readJSON(req)));
           case '/api/playlists/create':return send(res,200,await createPlaylist(upstream,auth,await readJSON(req)));
           case '/api/playlists/rename':return send(res,200,await renamePlaylist(upstream,auth,await readJSON(req)));
@@ -110,7 +111,7 @@ export function createApp(options: {navidromeURL: string; secureCookie?: boolean
         case '/api/playlists': {const {offset,limit}=page(url.searchParams);return send(res,200,await playlists(upstream,auth,offset,limit));}
         case '/api/playlist':return send(res,200,await playlistDetail(upstream,auth,idParam(url.searchParams)));
         case '/api/favorites': {const {offset,limit}=page(url.searchParams);return send(res,200,await favoriteList(upstream,auth,offset,limit));}
-        case '/api/metadata/tags/status':return send(res,200,{available:!!tagPreview&&(pathMapping?.available(auth)??false),readOnly:true});
+        case '/api/metadata/tags/status':return send(res,200,{available:!!tagPreview&&(pathMapping?.available(auth)??false),readOnly:!tagPreview?.writable});
         case '/api/metadata/tags':{if(!tagPreview)throw new HttpError(404,'Tag preview is disabled');return send(res,200,await tagPreview.read(upstream,auth,idParam(url.searchParams)));}
         case '/api/metadata/status':return send(res,200,{available:pathMapping?.available(auth)??false,readOnly:true});
         case '/api/metadata/preview': {
@@ -133,7 +134,7 @@ export function createApp(options: {navidromeURL: string; secureCookie?: boolean
           return;
         }
         case '/api/lyrics': return send(res,200,readLyrics(await upstream.json('getLyricsBySongId',auth,{id:idParam(url.searchParams)})));
-        case '/api/settings/status':return send(res,200,{source:'Navidrome',deployment:options.loopbackOnly?'desktop':'hosted',metadataConfigured:pathMapping?.available(auth)??false,motionConfigured:motion!==null});
+        case '/api/settings/status':return send(res,200,{source:'Navidrome',deployment:options.loopbackOnly?'desktop':'hosted',metadataConfigured:pathMapping?.available(auth)??false,metadataWriteConfigured:!!tagPreview?.writable&&(pathMapping?.available(auth)??false),motionConfigured:motion!==null});
         case '/api/settings/test':await upstream.json('ping',auth);return send(res,200,{connected:true});
         case '/api/session': return send(res,200,{username:auth.username});
         case '/api/search': {

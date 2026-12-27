@@ -17,6 +17,7 @@ export class PathMapping {
   private readonly policy:ReturnType<typeof validateMapping>;
   private active=false;
   constructor(config:PathMappingConfig){this.policy=validateMapping(config);}
+  get musicRoot(){return this.policy.root;}
   available(auth:Credentials){return auth.username===this.policy.username;}
   async requireAdmin(upstream:Navidrome,auth:Credentials){
     if(!this.available(auth))return fail('Metadata preview is not enabled for this account.',403);
@@ -27,12 +28,12 @@ export class PathMapping {
   async preview(upstream:Navidrome,auth:Credentials,id:string){
     return this.withVerifiedFile(upstream,auth,id,async value=>value.mapping);
   }
-  async withVerifiedFile<T>(upstream:Navidrome,auth:Credentials,id:string,work:(value:VerifiedFile)=>Promise<T>):Promise<T>{
+  async withVerifiedFile<T>(upstream:Navidrome,auth:Credentials,id:string,work:(value:VerifiedFile)=>Promise<T>,replacement=false):Promise<T>{
     if(this.active)return fail('Another metadata mapping check is running.',503);
     this.active=true;
-    try{return await this.check(upstream,auth,id,work);}finally{this.active=false;}
+    try{return await this.check(upstream,auth,id,work,replacement);}finally{this.active=false;}
   }
-  private async check<T>(upstream:Navidrome,auth:Credentials,id:string,work:(value:VerifiedFile)=>Promise<T>){
+  private async check<T>(upstream:Navidrome,auth:Credentials,id:string,work:(value:VerifiedFile)=>Promise<T>,replacement:boolean){
     await this.requireAdmin(upstream,auth);
     const response=await upstream.json('getSong',auth,{id});
     const song=response.song as Record<string,unknown>|null;
@@ -60,7 +61,7 @@ export class PathMapping {
         if(!unchanged(before,actual)||!sameCanonicalPath(await realpath(target),target))return fail('Mapped file changed during validation.');
         if(actual.size!==BigInt(size))return fail('File size differs from Navidrome. Rescan and verify the path.');
         const result=await work({file,mapping:{id,reportedPath:song.path,mappedPath:target,relativePath:tail.join('/'),size,extension,readOnly:true},catalog:{title:song.title,artist:song.artist,album:song.album}});
-        if(!unchanged(before,await file.stat({bigint:true}))||!unchanged(before,await lstat(target,{bigint:true}))||!sameCanonicalPath(await realpath(target),target))return fail('Mapped file changed during verification.');
+        if(!replacement&&(!unchanged(before,await file.stat({bigint:true}))||!unchanged(before,await lstat(target,{bigint:true}))||!sameCanonicalPath(await realpath(target),target)))return fail('Mapped file changed during verification.');
         return result;
       }finally{await file.close();}
     }catch(error){

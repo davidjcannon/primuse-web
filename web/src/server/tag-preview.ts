@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {execFile} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {createHash} from 'node:crypto';
-import {mkdtemp,open,rm,type FileHandle} from 'node:fs/promises';
+import {createHash,randomBytes} from 'node:crypto';
+import {mkdtemp,open,rm,readFile,type FileHandle} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {LibraryError} from './library.ts';
@@ -11,6 +11,7 @@ import type {Navidrome,Credentials} from './navidrome.ts';
 import {fields,customName,normalizedField,type Field,type CustomTag} from '../core/tag-fields.ts';
 const script=fileURLToPath(new URL('./m4a-preview.py',import.meta.url));
 type TagValues=Partial<Record<Field,string[]>>;
+const writeScript=fileURLToPath(new URL('./m4a-write.py',import.meta.url));
 const MAX_SOURCE=128*1024*1024;
 export const pythonCommand=process.platform==='win32'?'py':'python3';
 export const pythonArgs=process.platform==='win32'?['-3']:[];
@@ -63,10 +64,41 @@ async function copyVerified(source:FileHandle,path:string,size:number){
    return hash.digest('hex');
  }finally{await output.close();}
 }
+type Permit={session:string;id:string;expires:number;body:unknown;proposalRevision:string};
+function writeHelper(input:Record<string,unknown>):Promise<{saved:true;transaction:string;revision:string}>{
+ return new Promise((resolve,reject)=>{
+  const child=execFile(pythonCommand,[...pythonArgs,writeScript],{timeout:120000,maxBuffer:64*1024,windowsHide:true},(error,stdout)=>{
+   const uncertain=()=>new LibraryError(409,'Save outcome uncertain. Review backup transaction '+input.transaction+' before retrying.');
+   try{
+    const data=JSON.parse(stdout);
+    if(error||data.uncertain)return reject(uncertain());
+    if(data.saved===true&&data.transaction===input.transaction&&data.revision===input.proposalRevision)return resolve(data);
+    if(typeof data.error==='string'&&data.error.length<256)return reject(new LibraryError(409,data.error+' Transaction: '+input.transaction));
+    reject(uncertain());
+   }catch{reject(uncertain());}
+  });
+  child.stdin?.on('error',()=>{});child.stdin?.end(JSON.stringify(input));
+ });
+}
 export class TagPreview {
  private readonly mapping:PathMapping;
- constructor(mapping:PathMapping){this.mapping=mapping;}
- async read(upstream:Navidrome,auth:Credentials,id:string,body?:unknown){
+ private readonly permits=new Map<string,Permit>();
+ private readonly backupRoot?:string;
+ constructor(mapping:PathMapping,backupRoot?:string){this.mapping=mapping;this.backupRoot=backupRoot;}
+ get writable(){return process.platform==='linux'&&!!this.backupRoot;}
+ async apply(upstream:Navidrome,auth:Credentials,id:string,session:string,body:unknown){
+   if(!this.writable)throw new LibraryError(404,'Tag saving is disabled.');
+   const input=body as Record<string,unknown>|null;
+   if(input?.confirm!==true||typeof input.token!=='string')throw new LibraryError(400,'Confirm the verified proposal before saving.');
+   const permit=this.permits.get(input.token);
+   if(!permit||permit.session!==session||permit.id!==id||permit.expires<Date.now())throw new LibraryError(409,'Preview expired or does not match this session. Verify again.');
+   this.permits.delete(input.token);
+   const result=await this.read(upstream,auth,id,permit.body,session,permit);
+   let rescanRequested=false;
+   if(input.rescan===true){try{await upstream.json('startScan',auth);rescanRequested=true;}catch{/* save remains successful */}}
+   return {...result,rescanRequested};
+ }
+ async read(upstream:Navidrome,auth:Credentials,id:string,body?:unknown,session?:string,permit?:Permit){
    let proposal:TagValues|undefined,custom:CustomTag[]|undefined,revision:string|undefined;
    if(body!==undefined){
      const input=body as Record<string,unknown>|null;
@@ -80,11 +112,30 @@ export class TagPreview {
      const directory=await mkdtemp(join(tmpdir(),'primuse-tag-preview-'));
      try{
        const path=join(directory,'proposal.m4a');
+       const before=await file.stat({bigint:true});
        const sourceRevision=await copyVerified(file,path,mapping.size);
        if(revision&&revision!==sourceRevision)throw new LibraryError(409,'File changed since tags were loaded. Reload before previewing.');
        const result=await helper({path,sourceRevision,catalog,changes:proposal,customChanges:custom,revision});
-       return {...result,id,readOnly:true};
+       if(proposal&&result.verified===true&&this.writable&&session){
+         const bytes=await readFile(path);
+         if(bytes.length>MAX_SOURCE)throw new LibraryError(409,'Proposal exceeds write size limit.');
+         const proposalRevision=createHash('sha256').update(bytes).digest('hex');
+         if(permit){
+           if(permit.proposalRevision!==proposalRevision)throw new LibraryError(409,'Verified proposal changed. Preview again.');
+           const transaction=randomBytes(16).toString('hex');
+           return await writeHelper({target:mapping.mappedPath,musicRoot:this.mapping.musicRoot,backupRoot:this.backupRoot,proposal:path,revision:sourceRevision,proposalRevision,transaction,songId:id,identity:[before.dev,before.ino,before.size,before.mtimeNs,before.ctimeNs].map(String)});
+         }
+         if(proposalRevision!==sourceRevision){
+           for(const [token,value] of this.permits)if(value.expires<Date.now()||value.session===session&&value.id===id)this.permits.delete(token);
+           while(this.permits.size>=64)this.permits.delete(this.permits.keys().next().value!);
+           const token=randomBytes(32).toString('hex');
+           this.permits.set(token,{session,id,expires:Date.now()+600000,body:{revision,changes:proposal,customChanges:custom},proposalRevision});
+           return {...result,id,readOnly:false,token};
+         }
+       }
+       if(permit)throw new LibraryError(409,'Proposal is not writable.');
+       return {...result,id,readOnly:!this.writable};
      }finally{await rm(directory,{recursive:true,force:true});}
-   });
+   },!!permit);
  }
 }

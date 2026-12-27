@@ -1,0 +1,26 @@
+# EXPERIMENTAL: use ONLY with a disposable Linux-local test library and catalog.
+# Do not combine with compose.metadata-preview.yaml. No Windows/SMB write support.
+services:
+  primuse-web:
+    environment:
+      METADATA_TAG_PREVIEW: "1"
+      METADATA_WRITE_ENABLED: "${METADATA_WRITE_ENABLED:?Set METADATA_WRITE_ENABLED=1 for disposable testing only}"
+      METADATA_SOURCE_PREFIX: "${METADATA_SOURCE_PREFIX:?Set Navidrome real-path prefix}"
+      METADATA_MOUNT_ROOT: "/metadata-music"
+      METADATA_NAVIDROME_USER: "${METADATA_NAVIDROME_USER:?Set allowed Navidrome administrator}"
+      METADATA_BACKUP_ROOT: "/metadata-backups"
+    tmpfs:
+      - /tmp:size=192m,mode=1777
+    volumes:
+      - type: bind
+        source: "${METADATA_MUSIC_HOST_PATH:?Set disposable host music directory}"
+        target: /metadata-music
+        read_only: false
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${METADATA_BACKUP_HOST_PATH:?Set existing private backup directory}"
+        target: /metadata-backups
+        read_only: false
+        bind:
+          create_host_path: false
