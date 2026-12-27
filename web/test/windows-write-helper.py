@@ -25,6 +25,9 @@ class Simulated:
         return b"permissions"
 
     def exchange(self, target, stage, displaced):
+        # SMB staging files must not acquire Samba's dot-file hidden flag.
+        if os.path.basename(stage).startswith("."):
+            raise AssertionError("Stage filename must not start with a dot")
         os.rename(target, displaced)
         if self.fail:
             raise OSError("simulated disconnect after first operation")
@@ -59,6 +62,10 @@ class Transactions(unittest.TestCase):
         folder = self.backups / self.r["transaction"]
         self.assertEqual((folder / "original.m4a").read_bytes(), b"Original fixture")
         self.assertTrue((folder / "prepared.json").exists())
+        import json
+        prepared = json.loads((folder / "prepared.json").read_text())
+        self.assertEqual(prepared["stage"], "primuse-" + self.r["transaction"] + ".stage")
+        self.assertIn("originalAttributes", prepared)
         self.assertTrue((folder / "committed.json").exists())
         self.assertEqual((self.music / (".primuse-" + self.r["transaction"] + ".pending")).read_bytes(), b"Original fixture")
 
@@ -79,6 +86,24 @@ class Transactions(unittest.TestCase):
         self.target.write_bytes(b"Original fixture")
         self.r["transaction"] = "b"*32
         self.assertFalse(writer.transaction(self.r, Simulated()).get("saved"))
+
+    @unittest.skipIf(os.name == "nt", "Simulated non-native rename under a Python handle")
+    def test_post_save_permission_failure_retains_evidence(self):
+        class ChangedPermissions(Simulated):
+            def exchange(self, target, stage, displaced):
+                super().exchange(target, stage, displaced)
+                self.changed = True
+
+            def descriptor(self, path):
+                return b"changed" if getattr(self, "changed", False) else b"permissions"
+
+        result = writer.transaction(self.r, ChangedPermissions())
+        self.assertTrue(result.get("uncertain"), result)
+        self.assertEqual(result["phase"], "verify-permissions")
+        self.assertEqual(result["detail"], "Saved security descriptor differs.")
+        self.assertTrue((self.backups / ".primuse-windows-write.lock").exists())
+        self.assertEqual(self.target.read_bytes(), b"Edited fixture")
+        self.assertEqual((self.backups / self.r["transaction"] / "original.m4a").read_bytes(), b"Original fixture")
 
     def test_backup_inside_music_rejected(self):
         self.r["backupRoot"] = str(self.music)
