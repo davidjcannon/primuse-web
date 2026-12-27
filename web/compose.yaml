@@ -1,0 +1,16 @@
+services:
+  primuse-web:
+    build:
+      context: ..
+      dockerfile: web/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8088:8080"
+    environment:
+      NAVIDROME_URL: "${NAVIDROME_URL:?Set NAVIDROME_URL}"
+      INSECURE_HTTP: "${INSECURE_HTTP:-0}"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

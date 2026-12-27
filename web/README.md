@@ -26,7 +26,7 @@ Independent AGPL-3.0-only web port built from the Primuse fork. Upstream native 
 - `PrimuseKit/Sources/PrimuseKit/Lyrics/OpenSubsonicLyrics.swift`: future lyrics reference.
 
 ## Development status
-Backend API and in-memory session authentication implemented; browser UI and Docker packaging are not yet implemented. Five automated tests pass against a local mock server, including ranged media delivery using synthetic bytes. No live server or real device has been tested. Run `node --test web/test/*.test.ts` with Node 24. No actual Navidrome account is required for these tests. User must validate deployment on the actual UGREEN NAS and TVs before claiming real-device support.
+The first runnable browser player is implemented (album browsing, song search, playback, seeking UI, volume, play album, bounded queue with add/remove/clear, logout). Eight automated unit/integration tests pass, along with a Chromium smoke test against a local mock server using synthetic silent WAV audio. The production frontend build and TypeScript check pass. Docker recipe and Compose are supplied, but the image has not been built in this environment. No live server or real device has been tested. Run `npm test` from this directory with Node 24. No actual Navidrome account is required for these tests. User must validate deployment on the actual UGREEN NAS and TVs before claiming real-device support.
 
 ## Developer API
 Use Node 24 and a Navidrome server you administer. Set `NAVIDROME_URL` to the fixed server URL, then run `node web/src/server/main.ts`. The default port is 8080. Serve through an HTTPS reverse proxy retaining the original Host header; session cookies default to Secure. For isolated local HTTP testing only, set `INSECURE_HTTP=1`. The backend must not be exposed to untrusted networks without TLS. Sessions expire after 24 hours and restart invalidates them; credentials are kept in bounded process memory, not persisted or returned to clients.
@@ -38,3 +38,31 @@ Use Node 24 and a Navidrome server you administer. Set `NAVIDROME_URL` to the fi
 - GET /api/health
 
 The API never accepts a destination URL from a client. Upstream redirects are denied. Keep a trusted Navidrome server URL (HTTPS whenever traffic leaves the trusted LAN). Only the explicit media endpoints can return media data; no arbitrary API forwarding. Do not log request URLs containing upstream authentication tokens. Authentication is deliberately basic in this development milestone: global login rate limit and per-process session limit; production hardening and live testing remain outstanding.
+
+## Run the development preview
+From the repository root, use Node.js 24 and run:
+```sh
+cd web
+npm ci
+npm run build
+NAVIDROME_URL=http://your-navidrome-host:4533 INSECURE_HTTP=1 npm start
+```
+Open http://localhost:8080. Use a trusted local test environment only when disabling Secure cookies; production should use HTTPS and omit INSECURE_HTTP.
+
+## Docker (development preview, build verification pending)
+From the repository root:
+```sh
+NAVIDROME_URL=http://your-navidrome-host:4533 docker compose -f web/compose.yaml up -d --build
+```
+The image runs as a non-root user; the Compose example binds host port 8088 to loopback and does not expose credentials. Configure a trusted HTTPS reverse proxy retaining the Host header. A proxy in a separate container must be able to reach the app via a shared private Docker network (and may use the service name and port 8080). The Navidrome URL must be reachable from inside the app container, not the container's own localhost. Do not expose the insecure local test mode to the internet. No music folders are mounted or modified by this version. Do not call this a stable release. Review the root LICENSE and provide access to the exact corresponding source of any distributed or hosted build.
+
+## Verification commands
+```sh
+cd web
+npm ci
+npm test
+npm run build
+npx playwright install chromium
+node test/browser-smoke.mjs
+```
+Set CHROMIUM_PATH to an existing compatible Chromium executable if browser downloads are unavailable. The smoke test exercises public static asset serving, sign-in, album selection, synthetic playback, skipping, queue, search, mobile width and logout. This is not a codec compatibility or physical TV test. Apple-specific functionality is excluded. M1 remains open until the Docker image is built and deployment steps are checked.

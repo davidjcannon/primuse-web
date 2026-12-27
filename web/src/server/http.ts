@@ -5,6 +5,7 @@ import { pipeline } from 'node:stream/promises';
 import { Navidrome, UpstreamError } from './navidrome.ts';
 import { Sessions, sessionCookie, sessionId } from './sessions.ts';
 import { albumResult, albumDetail, searchResult } from './catalog.ts';
+import { serveFrontend } from './static.ts';
 import { searchParameters } from '../core/subsonic.ts';
 
 class HttpError extends Error { readonly status: number; constructor(status: number, message: string) { super(message); this.status = status; } }
@@ -42,7 +43,7 @@ function safeOrigin(req: IncomingMessage) {
   }
 }
 
-export function createApp(options: {navidromeURL: string; secureCookie?: boolean}) {
+export function createApp(options: {navidromeURL: string; secureCookie?: boolean; frontendRoot?: string}) {
   const upstream = new Navidrome(options.navidromeURL);
   const sessions = new Sessions();
   // Global bounded login protection, not based on untrusted forwarding headers.
@@ -54,6 +55,10 @@ export function createApp(options: {navidromeURL: string; secureCookie?: boolean
     res.setHeader('Referrer-Policy','no-referrer');
     try {
       const url = new URL(req.url ?? '/', 'http://app.invalid');
+      if (options.frontendRoot && !url.pathname.startsWith('/api/')) {
+        if (await serveFrontend(req,res,url.pathname,options.frontendRoot)) return;
+        throw new HttpError(404,'Not found');
+      }
       safeOrigin(req);
       const currentId = sessionId(req.headers.cookie);
       if (url.pathname === '/api/health' && req.method === 'GET') return send(res,200,{ok:true});

@@ -78,3 +78,17 @@ test('authenticated API, strict routing, pagination, streaming and logout',async
   assert.equal((await request('/api/logout',{method:'POST',headers:{Cookie:cookie}})).status,200);
   assert.equal((await request('/api/session',authed)).status,401);
 });
+
+test('frontend assets are public, constrained and protected by CSP',async t=>{
+  const {mkdtemp,mkdir,writeFile,rm}=await import('node:fs/promises');
+  const {tmpdir}=await import('node:os');const {join}=await import('node:path');
+  const root=await mkdtemp(join(tmpdir(),'primuse-web-'));
+  await mkdir(join(root,'assets'));await writeFile(join(root,'index.html'),'<html>Test</html>');await writeFile(join(root,'assets','index-123.js'),'void 0');
+  const app=createApp({navidromeURL:'http://127.0.0.1:1',frontendRoot:root});
+  const base=await listen(app);t.after(async()=>{await close(app);await rm(root,{recursive:true,force:true});});
+  const index=await fetch(base);assert.equal(index.status,200);assert.match(index.headers.get('content-security-policy')!,/script-src 'self'/);assert.equal(await index.text(),'<html>Test</html>');
+  const asset=await fetch(base+'/assets/index-123.js');assert.equal(asset.status,200);assert.match(asset.headers.get('cache-control')!,/immutable/);
+  assert.equal((await fetch(base+'/assets/index-123.js',{method:'HEAD'})).status,200);
+  assert.equal((await fetch(base+'/assets/%2e%2e%2findex.html')).status,404);
+  assert.equal((await fetch(base+'/api/albums')).status,401);
+});
