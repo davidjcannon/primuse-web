@@ -44,10 +44,22 @@ try{
  assert.equal(await dialog.evaluate(el=>el.contains(document.activeElement)),true);
  await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});
  await page.keyboard.press('Escape');await page.getByRole('heading',{name:'Recently added'}).waitFor();
- await page.getByRole('button',{name:'TV mode: On'}).click();
+ await page.getByRole('button',{name:'Settings',exact:true}).click();
+ const settings=page.getByRole('dialog',{name:'Settings'});await settings.waitFor();
+ await settings.getByRole('button',{name:'Test connection'}).click();
+ await settings.getByText('Connected to Navidrome successfully.').waitFor();
+ await settings.getByLabel('Library density').selectOption('compact');
+ assert.equal(await page.locator('.app').getAttribute('data-density'),'compact');
+ await settings.getByLabel('Apply saved offsets').uncheck();
+ await settings.getByLabel('Scrobble listens').check();
+ await settings.getByRole('button',{name:'TV mode: On'}).click();
+ await page.getByRole('button',{name:'Close settings'}).click();
  assert.equal(await page.locator('html').getAttribute('data-tv-mode'),null);
- await page.goto(base);await page.getByRole('button',{name:'TV mode: Off'}).waitFor();
- console.log('TV smoke: opt-in, directional focus, Enter, modal focus confinement, Escape/back, persisted off state passed');
+ await page.goto(base);await page.getByRole('button',{name:'Settings',exact:true}).click();await page.getByRole('button',{name:'TV mode: Off'}).waitFor();
+ assert.equal(await page.getByLabel('Library density').inputValue(),'compact');
+ assert.equal(await page.getByLabel('Apply saved offsets').isChecked(),false);
+ assert.equal(await page.getByLabel('Scrobble listens').isChecked(),false);
+ console.log('TV smoke: opt-in, directional focus, Enter, modal focus confinement, Escape/back, persisted off state, settings connection test, appearance/offset persistence and scrobble opt-in reset passed');
 }finally{
  await browser?.close();
  if(app)await new Promise(resolve=>app.close(resolve));

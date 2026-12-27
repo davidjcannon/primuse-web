@@ -128,6 +128,8 @@ export function createApp(options: {navidromeURL: string; secureCookie?: boolean
           return;
         }
         case '/api/lyrics': return send(res,200,readLyrics(await upstream.json('getLyricsBySongId',auth,{id:idParam(url.searchParams)})));
+        case '/api/settings/status':return send(res,200,{source:'Navidrome',deployment:options.loopbackOnly?'desktop':'hosted',metadataConfigured:pathMapping?.available(auth)??false,motionConfigured:motion!==null});
+        case '/api/settings/test':await upstream.json('ping',auth);return send(res,200,{connected:true});
         case '/api/session': return send(res,200,{username:auth.username});
         case '/api/search': {
           const {offset,limit}=page(url.searchParams), q=url.searchParams.get('q') ?? '';

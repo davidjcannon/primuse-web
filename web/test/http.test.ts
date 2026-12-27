@@ -67,6 +67,10 @@ test('authenticated API, strict routing, pagination, streaming and logout',async
   const cookie=login.headers.get('set-cookie')!.split(';')[0];
   const authed={headers:{Cookie:cookie}};
   assert.deepEqual(await (await request('/api/session',authed)).json(),{username:'demo'});
+  assert.equal((await request('/api/settings/status')).status,401);
+  assert.equal((await request('/api/settings/test')).status,401);
+  assert.deepEqual(await (await request('/api/settings/status',authed)).json(),{source:'Navidrome',deployment:'hosted',metadataConfigured:false,motionConfigured:false});
+  assert.deepEqual(await (await request('/api/settings/test',authed)).json(),{connected:true});
   const result=await (await request('/api/search?q=A+%26+B&offset=3&limit=2',authed)).json();
   assert.equal(result.songs[0].id,'track1'); assert.equal(result.songs[0].path,undefined);
   assert.equal(result.hasMore,false);
