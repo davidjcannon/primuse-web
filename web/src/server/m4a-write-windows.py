@@ -154,6 +154,7 @@ def transaction(r, platform):
     lock = os.path.join(backups, ".primuse-windows-write.lock")
     locked = False
     attempted = False
+    phase = "acquire-lock"
     try:
         # Exclusive creation also blocks other app instances using this root.
         # Do not remove a lock left behind by a crash automatically.
@@ -162,6 +163,7 @@ def transaction(r, platform):
             file.write(tx)
             file.flush()
             os.fsync(file.fileno())
+        phase = "validate-source"
         before = canonical(target)
         # Windows Python and Node report different inode/ctime conventions.
         # Check source size and hash, then use native Python identity throughout.
@@ -170,6 +172,7 @@ def transaction(r, platform):
             require(before.st_ino != 0 and identity(os.fstat(original.fileno())) == identity(before)
                     and fingerprint(original) == r["revision"],
                     "Source changed; reload and preview again.")
+            phase = "create-verified-backup"
             security = platform.descriptor(target)
             attributes = getattr(before, "st_file_attributes", 0) & ~0xA0
             # Never publish a stage before the exact backup has been verified.
@@ -183,6 +186,7 @@ def transaction(r, platform):
                 "stage": os.path.basename(stage), "displaced": os.path.basename(displaced),
                 "mtimeNs": before.st_mtime_ns,
             })
+            phase = "stage-proposal"
             with open(r["proposal"], "rb") as proposal:
                 require(fingerprint(proposal) == r["proposalRevision"], "Verified proposal changed.")
                 copy(proposal, stage)
@@ -197,7 +201,9 @@ def transaction(r, platform):
             # Once this call begins, even an error can mean a partial replacement.
             # Keep everything and block another save until the operator reviews it.
             attempted = True
+            phase = "ReplaceFileW"
             platform.exchange(target, stage, displaced)
+            phase = "verify-replacement"
             require(digest(displaced) == r["revision"]
                     and digest(target) == r["proposalRevision"]
                     and platform.descriptor(target) == security
@@ -206,14 +212,17 @@ def transaction(r, platform):
             # Ensure a newer modification timestamp so a normal scan notices it.
             require(os.stat(target).st_mtime_ns > before.st_mtime_ns,
                     "Saved modification time is not newer; review before rescanning.")
+            phase = "write-commit-journal"
             record(os.path.join(folder, "committed.json"),
                    {"transaction": tx, "savedSHA256": r["proposalRevision"]})
         os.unlink(lock)
         return {"saved": True, "transaction": tx, "revision": r["proposalRevision"]}
     except Exception as error:
         if attempted:
-            return {"error": "Save outcome needs review. Preserve the backup and staged/displaced files.",
-                    "uncertain": True, "transaction": tx}
+            detail = getattr(error, "strerror", None) or type(error).__name__
+            return {"error": "Save outcome is uncertain. Preserve the backup, journal and adjacent files.",
+                    "uncertain": True, "transaction": tx, "phase": phase,
+                    "winerror": getattr(error, "winerror", None), "detail": str(detail)[:180]}
         if locked:
             # Preserve any staged file and backup for inspection; original was
             # not replaced. If cleanup fails the lock continues to block saves.
@@ -221,9 +230,9 @@ def transaction(r, platform):
                 os.unlink(lock)
             except OSError:
                 pass
-        return {"error": str(error) if isinstance(error, ValueError) else
-                "Write refused: permissions, existing recovery lock or SMB access unavailable.",
-                "transaction": tx}
+        detail = str(error) if isinstance(error, ValueError) else (getattr(error, "strerror", None) or type(error).__name__)
+        return {"error": "Write refused before replacement: " + str(detail)[:180],
+                "transaction": tx, "phase": phase, "winerror": getattr(error, "winerror", None)}
 
 
 if __name__ == "__main__":
