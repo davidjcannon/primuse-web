@@ -78,8 +78,8 @@ try{
   await page.waitForFunction(()=>document.querySelector('audio').currentTime>=5);
   await screen.locator('button[aria-current=true]').filter({hasText:'Synthetic line two'}).waitFor();
   await screen.getByText('Playback start and stop',{exact:true}).click();
-  await screen.getByLabel('Start (seconds)').fill('2');
-  await screen.getByLabel('Stop (seconds)').fill('7');
+  await screen.getByLabel('Start time').fill('0:02');
+  await screen.getByLabel('Stop time').fill('0:07');
   await screen.getByRole('button',{name:'Save',exact:true}).click();
   await screen.getByText('Saved. Applies the next time this track starts.').waitFor();
   await screen.getByRole('button',{name:'Close now playing'}).click();

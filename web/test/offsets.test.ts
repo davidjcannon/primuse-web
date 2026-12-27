@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {changeOffset,decodeOffsets,emptyOffsets,initialPosition,newPlaybackOffset,offsetDiscontinuity,shouldStop,offsetKey} from '../src/client/offsets.ts';
+import {changeOffset,decodeOffsets,emptyOffsets,initialPosition,newPlaybackOffset,offsetDiscontinuity,shouldStop,offsetKey,parseOffsetTime,formatOffsetTime} from '../src/client/offsets.ts';
 
 test('offsets are account-isolated, validated, persisted and clearable',()=>{
   let state=changeOffset(emptyOffsets(),'__proto__',{start:4.5,stop:50});
@@ -43,4 +43,13 @@ test('stop crosses once during playback, not when manually seeking or paused',()
   assert.equal(shouldStop(state,29.9,40,true,false),false);
   assert.equal(shouldStop(state,30.1,40,true,false),true);
   assert.equal(shouldStop(state,31,40,true,false),false);
+});
+
+test('clock-style playback times accept seconds and fractional timestamps',()=>{
+  assert.equal(parseOffsetTime('7.25'),7.25);
+  assert.equal(parseOffsetTime('1:23.5'),83.5);
+  assert.equal(parseOffsetTime('1:02:03'),3723);
+  assert.equal(formatOffsetTime(62.123),'1:02.123');
+  assert.equal(parseOffsetTime(formatOffsetTime(86400)),86400);
+  for(const invalid of ['','1:60','1e3','-1','86401','0:01.1234'])assert.throws(()=>parseOffsetTime(invalid));
 });

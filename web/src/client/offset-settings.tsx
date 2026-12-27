@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {useEffect,useRef,useState,type FormEvent} from 'react';
-import {changeOffset,decodeOffsets,emptyOffsets,offsetKey,validatedOffset,type Offsets,type TrackOffset} from './offsets.ts';
+import {changeOffset,decodeOffsets,emptyOffsets,offsetKey,validatedOffset,parseOffsetTime,formatOffsetTime,type Offsets,type TrackOffset} from './offsets.ts';
 
 function read(user:string):{values:Offsets;error:string}{
   try{return {values:decodeOffsets(localStorage.getItem(offsetKey(user))),error:''};}
@@ -34,14 +34,14 @@ export function useOffsets(user:string){
 
 type Props={offset:TrackOffset|undefined;enabled:boolean;error:string;duration:number;onSave:(value:TrackOffset|null)=>void;onEnable:(enabled:boolean)=>void};
 export function OffsetSettings({offset,enabled,error,duration,onSave,onEnable}:Props){
-  const [start,setStart]=useState(offset?String(offset.start):'0');
-  const [stop,setStop]=useState(offset?.stop!=null?String(offset.stop):'');
+  const [start,setStart]=useState(offset?formatOffsetTime(offset.start):'0');
+  const [stop,setStop]=useState(offset?.stop!=null?formatOffsetTime(offset.stop):'');
   const [message,setMessage]=useState('');
-  useEffect(()=>{setStart(offset?String(offset.start):'0');setStop(offset?.stop!=null?String(offset.stop):'');},[offset?.start,offset?.stop]);
+  useEffect(()=>{setStart(offset?formatOffsetTime(offset.start):'0');setStop(offset?.stop!=null?formatOffsetTime(offset.stop):'');},[offset?.start,offset?.stop]);
   function submit(e:FormEvent<HTMLFormElement>){
     e.preventDefault();
     try{
-      const value=validatedOffset({start:start.trim()===''?0:Number(start),stop:stop.trim()===''?null:Number(stop)});
+      const value=validatedOffset({start:start.trim()===''?0:parseOffsetTime(start),stop:stop.trim()===''?null:parseOffsetTime(stop)});
       if(duration>0&&(value.start>=duration||value.stop!==null&&value.stop>duration))throw Error('Offsets must be within the track duration.');
       onSave(value);setMessage('Saved. Applies the next time this track starts.');
     }catch(e){setMessage(e instanceof Error?e.message:'Unable to save offsets.');}
@@ -49,9 +49,9 @@ export function OffsetSettings({offset,enabled,error,duration,onSave,onEnable}:P
   return <details className="offset-settings"><summary>Playback start and stop</summary>
     <label className="offset-enabled"><input type="checkbox" checked={enabled} disabled={!!error} onChange={e=>{try{onEnable(e.target.checked);setMessage('Applies to the next track start.');}catch(e){setMessage(e instanceof Error?e.message:'Unable to save setting.');}}}/> Apply saved offsets</label>
     <form onSubmit={submit}>
-      <div className="offset-inputs"><label>Start (seconds)<input type="number" min="0" max={duration>0?duration:86400} step="0.1" value={start} disabled={!!error} onChange={e=>setStart(e.target.value)}/></label>
-      <label>Stop (seconds)<input type="number" min="0" max={duration>0?duration:86400} step="0.1" value={stop} placeholder="End of track" disabled={!!error} onChange={e=>setStop(e.target.value)}/></label></div>
-      <p>Leave stop blank to play to the end. Saved for this browser and account.</p>
+      <div className="offset-inputs"><label>Start time<input type="text" maxLength={15} value={start} disabled={!!error} onChange={e=>setStart(e.target.value)}/></label>
+      <label>Stop time<input type="text" maxLength={15} value={stop} placeholder="End of track" disabled={!!error} onChange={e=>setStop(e.target.value)}/></label></div>
+      <p>Enter seconds or m:ss (e.g. 1:23.5). Leave stop blank to play to the end. Saved for this browser and account.</p>
       <div className="offset-actions"><button type="submit" disabled={!!error}>Save</button><button type="button" disabled={!!error||!offset} onClick={()=>{try{onSave(null);setMessage('Cleared. Applies to the next track start.');}catch(e){setMessage(e instanceof Error?e.message:'Unable to clear offsets.');}}}>Clear</button></div>
     </form>
     {(message||error)&&<p role="status">{error||message}</p>}

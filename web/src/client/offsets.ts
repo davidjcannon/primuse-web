@@ -8,6 +8,19 @@ export const emptyOffsets=():Offsets=>({enabled:true,tracks:Object.create(null)}
 export const offsetKey=(user:string)=>'primuse.web.offsets.v1.'+encodeURIComponent(user);
 const validId=(id:string)=>id.length>0&&id.length<=512&&!/[\x00-\x1f]/.test(id);
 const validTime=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=MAX_SECONDS;
+// Accept decimal seconds as well as the familiar m:ss / h:mm:ss forms.
+export function parseOffsetTime(value:string):number{
+  const input=value.trim();
+  if(!/^\d+(?::[0-5]\d){0,2}(?:\.\d{1,3})?$/.test(input))throw Error('Enter seconds or a time such as 1:23.5.');
+  const seconds=input.split(':').reduce((sum,part)=>sum*60+Number(part),0);
+  if(!validTime(seconds))throw Error('Time is out of range.');
+  return seconds;
+}
+export function formatOffsetTime(seconds:number):string{
+  const value=Math.round(seconds*1000)/1000;
+  const minutes=Math.floor(value/60),whole=Math.floor(value%60);
+  return minutes+':'+String(whole).padStart(2,'0')+(Number.isInteger(value)?'':(value%1).toFixed(3).slice(1).replace(/0+$/,''));
+}
 export function validatedOffset(value:unknown):TrackOffset{
   if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Invalid playback offset.');
   const v=value as Record<string,unknown>;
