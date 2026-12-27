@@ -8,6 +8,7 @@ import { albumResult, albumDetail, searchResult } from './catalog.ts';
 import { LibraryError, playlists, playlistDetail, favoriteList, setFavorite, createPlaylist, renamePlaylist, addToPlaylist } from './library.ts';
 import { ScrobbleLedger } from './scrobbles.ts';
 import { serveFrontend } from './static.ts';
+import { MotionBridge } from './motion.ts';
 import { readLyrics } from '../core/lyrics.ts';
 import { searchParameters } from '../core/subsonic.ts';
 
@@ -46,9 +47,10 @@ function safeOrigin(req: IncomingMessage) {
   }
 }
 
-export function createApp(options: {navidromeURL: string; secureCookie?: boolean; frontendRoot?: string}) {
+export function createApp(options: {navidromeURL: string; secureCookie?: boolean; frontendRoot?: string; canvasBridgeURL?: string}) {
   const upstream = new Navidrome(options.navidromeURL);
   const sessions = new Sessions();
+  const motion=options.canvasBridgeURL?new MotionBridge(options.canvasBridgeURL):null;
   const scrobbles = new ScrobbleLedger();
   // Global bounded login protection, not based on untrusted forwarding headers.
   let loginWindow = Date.now(), loginAttempts = 0;
@@ -101,6 +103,21 @@ export function createApp(options: {navidromeURL: string; secureCookie?: boolean
         case '/api/playlists': {const {offset,limit}=page(url.searchParams);return send(res,200,await playlists(upstream,auth,offset,limit));}
         case '/api/playlist':return send(res,200,await playlistDetail(upstream,auth,idParam(url.searchParams)));
         case '/api/favorites': {const {offset,limit}=page(url.searchParams);return send(res,200,await favoriteList(upstream,auth,offset,limit));}
+        case '/api/motion/status':return send(res,200,{available:motion!==null});
+        case '/api/motion': {
+          if(!motion)throw new HttpError(404,'Motion artwork is disabled');
+          const id=idParam(url.searchParams);
+          const controller=new AbortController(),stop=()=>controller.abort();
+          res.once('close',stop);
+          try{
+            const bytes=await motion.video(upstream,auth,id,controller.signal);
+            if(res.destroyed)return;
+            if(!bytes)throw new HttpError(404,'No motion artwork for this track');
+            res.writeHead(200,{'Content-Type':'video/mp4','Content-Length':bytes.length});
+            res.end(bytes);
+          }finally{res.off('close',stop);}
+          return;
+        }
         case '/api/lyrics': return send(res,200,readLyrics(await upstream.json('getLyricsBySongId',auth,{id:idParam(url.searchParams)})));
         case '/api/session': return send(res,200,{username:auth.username});
         case '/api/search': {

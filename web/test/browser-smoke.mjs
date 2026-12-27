@@ -27,9 +27,18 @@ const mock=createServer((req,res)=>{
   res.setHeader('Content-Type','application/json');res.end(JSON.stringify({'subsonic-response':{status:'ok',...data}}));
 });
 const listen=async s=>{await new Promise(r=>s.listen(0,'127.0.0.1',r));return 'http://127.0.0.1:'+s.address().port;};
+let artworkRequests=0,artworkAvailable=false,bridgeOrigin='';
+// Generated solid-color, video-only 32×32 MP4; no music or external assets.
+const motionFixture=Buffer.from('AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAN1bW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAA+gAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAqB0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAA+gAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAACAAAAAgAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAPoAAAQAAABAAAAAAIYbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAAAoAAAAKABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABw21pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAAYNzdGJsAAAAv3N0c2QAAAAAAAAAAQAAAK9hdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAACAAIABIAAAASAAAAAAAAAABFUxhdmM2MS4xOS4xMDEgbGlieDI2NAAAAAAAAAAAAAAAGP//AAAANWF2Y0MBZAAK/+EAGGdkAAqs2UlsBEAAAAMAQAAAAwKDxIllgAEABmjr48siwP34+AAAAAAQcGFzcAAAAAEAAAABAAAAFGJ0cnQAAAAAAAAX+AAAAAAAAAAYc3R0cwAAAAAAAAABAAAABQAACAAAAAAUc3RzcwAAAAAAAAABAAAAAQAAADhjdHRzAAAAAAAAAAUAAAABAAAQAAAAAAEAACgAAAAAAQAAEAAAAAABAAAAAAAAAAEAAAgAAAAAHHN0c2MAAAAAAAAAAQAAAAEAAAAFAAAAAQAAAChzdHN6AAAAAAAAAAAAAAAFAAACzgAAAA0AAAAMAAAADAAAAAwAAAAUc3RjbwAAAAAAAAABAAADpQAAAGF1ZHRhAAAAWW1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAG1kaXJhcHBsAAAAAAAAAAAAAAAALGlsc3QAAAAkqXRvbwAAABxkYXRhAAAAAQAAAABMYXZmNjEuNy4xMDMAAAAIZnJlZQAAAwdtZGF0AAACrQYF//+p3EXpvebZSLeWLNgg2SPu73gyNjQgLSBjb3JlIDE2NCByMzEwOCAzMWUxOWY5IC0gSC4yNjQvTVBFRy00IEFWQyBjb2RlYyAtIENvcHlsZWZ0IDIwMDMtMjAyMyAtIGh0dHA6Ly93d3cudmlkZW9sYW4ub3JnL3gyNjQuaHRtbCAtIG9wdGlvbnM6IGNhYmFjPTEgcmVmPTMgZGVibG9jaz0xOjA6MCBhbmFseXNlPTB4MzoweDExMyBtZT1oZXggc3VibWU9NyBwc3k9MSBwc3lfcmQ9MS4wMDowLjAwIG1peGVkX3JlZj0xIG1lX3JhbmdlPTE2IGNocm9tYV9tZT0xIHRyZWxsaXM9MSA4eDhkY3Q9MSBjcW09MCBkZWFkem9uZT0yMSwxMSBmYXN0X3Bza2lwPTEgY2hyb21hX3FwX29mZnNldD0tMiB0aHJlYWRzPTEgbG9va2FoZWFkX3RocmVhZHM9MSBzbGljZWRfdGhyZWFkcz0wIG5yPTAgZGVjaW1hdGU9MSBpbnRlcmxhY2VkPTAgYmx1cmF5X2NvbXBhdD0wIGNvbnN0cmFpbmVkX2ludHJhPTAgYmZyYW1lcz0zIGJfcHlyYW1pZD0yIGJfYWRhcHQ9MSBiX2JpYXM9MCBkaXJlY3Q9MSB3ZWlnaHRiPTEgb3Blbl9nb3A9MCB3ZWlnaHRwPTIga2V5aW50PTI1MCBrZXlpbnRfbWluPTUgc2NlbmVjdXQ9NDAgaW50cmFfcmVmcmVzaD0wIHJjX2xvb2thaGVhZD00MCByYz1jcmYgbWJ0cmVlPTEgY3JmPTIzLjAgcWNvbXA9MC42MCBxcG1pbj0wIHFwbWF4PTY5IHFwc3RlcD00IGlwX3JhdGlvPTEuNDAgYXE9MToxLjAwAIAAAAAZZYiEABL//ujJ/MsrHE/RWgW/S9pxuwcC/wAAAAlBmiRsQ//+q4AAAAAIQZ5CeIIfNSEAAAAIAZ5hdEP/REAAAAAIAZ5jakP/REE=','base64');
+const bridge=createServer((req,res)=>{
+  if(req.url.startsWith('/video/')){res.writeHead(200,{'Content-Type':'video/mp4','Content-Length':motionFixture.length});return res.end(motionFixture);}
+  artworkRequests++;
+  res.end(JSON.stringify({candidates:artworkAvailable?[{url:bridgeOrigin+'/video/test.'+'a'.repeat(64)+'.mp4'}]:[]}));
+});
 let app,browser;
 try{
-  app=createApp({navidromeURL:await listen(mock),secureCookie:false,frontendRoot:fileURLToPath(new URL('../dist/',import.meta.url))});
+  bridgeOrigin=await listen(bridge);
+  app=createApp({navidromeURL:await listen(mock),canvasBridgeURL:bridgeOrigin+'/api/canvas',secureCookie:false,frontendRoot:fileURLToPath(new URL('../dist/',import.meta.url))});
   const base=await listen(app);
   browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{}),args:['--no-sandbox']});
   const page=await browser.newPage({viewport:{width:1440,height:900}});
@@ -42,6 +51,29 @@ try{
   await page.getByRole('button',{name:'Open now playing'}).click();
   const screen=page.getByRole('dialog',{name:'Now playing'});
   await screen.getByRole('button',{name:'Synthetic line one'}).waitFor();
+  await screen.getByLabel('Motion artwork',{exact:true}).waitFor();
+  assert.equal(artworkRequests,0);
+  await screen.getByLabel('Motion artwork',{exact:true}).check();
+  await screen.getByText('Motion unavailable · showing album art').waitFor();
+  assert.equal(artworkRequests,1);
+  await screen.getByLabel('Motion artwork',{exact:true}).uncheck();
+  artworkAvailable=true;
+  await screen.getByLabel('Motion artwork',{exact:true}).check();
+  await page.waitForFunction(()=>{const video=document.querySelector('.motion-art video');return !!video&&video.readyState>=2||document.querySelector('.motion-status')?.textContent.includes('unavailable');});
+  const supported=await page.evaluate(()=>!!document.createElement('video').canPlayType('video/mp4; codecs="avc1.64000a"'));
+  if(supported){
+    await screen.locator('video.motion-ready').waitFor();
+    assert.equal(await screen.locator('video').evaluate(v=>v.muted&&v.loop),true);
+    await page.waitForFunction(()=>!document.querySelector('.motion-art video').paused);
+    await screen.getByRole('button',{name:'Pause',exact:true}).click();
+    await page.waitForFunction(()=>document.querySelector('.motion-art video').paused);
+    await screen.getByRole('button',{name:'Play',exact:true}).click();
+    await page.waitForFunction(()=>!document.querySelector('.motion-art video').paused);
+    console.log('Synthetic silent MP4 decoded and followed playback pause/resume.');
+
+  }else {await screen.getByText('Motion unavailable · showing album art').waitFor();console.log('Chromium does not advertise H.264 support; video decode fallback verified.');}
+  await screen.getByLabel('Motion artwork',{exact:true}).uncheck();
+
   await screen.getByRole('button',{name:'Synthetic line two'}).click();
   await page.waitForFunction(()=>document.querySelector('audio').currentTime>=5);
   await screen.locator('button[aria-current=true]').filter({hasText:'Synthetic line two'}).waitFor();
@@ -91,9 +123,10 @@ try{
   await page.getByRole('button',{name:'Sign out'}).click();
   await page.getByRole('button',{name:'Sign in'}).waitFor();
   assert.deepEqual(errors,[]);
-  console.log('Browser smoke: login, album, audio playback, Now Playing lyrics and seek, next, queue, search, favorites, playlist addition and rename, group persistence and removal, mobile width, logout passed');
+  console.log('Browser smoke: login, album, audio playback, Now Playing lyrics and seek, motion opt-in and fallback, next, queue, search, favorites, playlist addition and rename, group persistence and removal, mobile width, logout passed');
 }finally{
   await browser?.close();
   if(app)await new Promise(r=>app.close(r));
   await new Promise(r=>mock.close(r));
+  await new Promise(r=>bridge.close(r));
 }

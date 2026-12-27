@@ -15,7 +15,7 @@ export async function serveFrontend(req:IncomingMessage,res:ServerResponse,path:
     'Content-Type':isHome?'text/html; charset=utf-8':name.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8',
     'Content-Length':content.length,
     'Cache-Control':isHome?'no-store':'public, max-age=31536000, immutable',
-    'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     'X-Frame-Options':'DENY'
   });
   res.end(req.method==='HEAD'?undefined:content);
