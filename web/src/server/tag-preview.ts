@@ -11,7 +11,7 @@ import type {Navidrome,Credentials} from './navidrome.ts';
 import {fields,customName,normalizedField,type Field,type CustomTag} from '../core/tag-fields.ts';
 const script=fileURLToPath(new URL('./m4a-preview.py',import.meta.url));
 type TagValues=Partial<Record<Field,string[]>>;
-const writeScript=fileURLToPath(new URL('./m4a-write.py',import.meta.url));
+const writeScript=fileURLToPath(new URL(process.platform==='win32'?'./m4a-write-windows.py':'./m4a-write.py',import.meta.url));
 const MAX_SOURCE=128*1024*1024;
 export const pythonCommand=process.platform==='win32'?'py':'python3';
 export const pythonArgs=process.platform==='win32'?['-3']:[];
@@ -85,7 +85,7 @@ export class TagPreview {
  private readonly permits=new Map<string,Permit>();
  private readonly backupRoot?:string;
  constructor(mapping:PathMapping,backupRoot?:string){this.mapping=mapping;this.backupRoot=backupRoot;}
- get writable(){return process.platform==='linux'&&!!this.backupRoot;}
+ get writable(){return (process.platform==='linux'||process.platform==='win32')&&!!this.backupRoot;}
  async apply(upstream:Navidrome,auth:Credentials,id:string,session:string,body:unknown){
    if(!this.writable)throw new LibraryError(404,'Tag saving is disabled.');
    const input=body as Record<string,unknown>|null;
@@ -122,6 +122,12 @@ export class TagPreview {
          const proposalRevision=createHash('sha256').update(bytes).digest('hex');
          if(permit){
            if(permit.proposalRevision!==proposalRevision)throw new LibraryError(409,'Verified proposal changed. Preview again.');
+           if(process.platform==='win32'){
+             // Check the same open handle again before handing off to the native
+             // writer. The helper independently checks path, size and SHA-256.
+             const current=await file.stat({bigint:true});
+             if(current.dev!==before.dev||current.ino!==before.ino||current.size!==before.size||current.mtimeNs!==before.mtimeNs||current.ctimeNs!==before.ctimeNs)throw new LibraryError(409,'Source changed; reload before saving.');
+           }
            const transaction=randomBytes(16).toString('hex');
            return await writeHelper({target:mapping.mappedPath,musicRoot:this.mapping.musicRoot,backupRoot:this.backupRoot,proposal:path,revision:sourceRevision,proposalRevision,transaction,songId:id,identity:[before.dev,before.ino,before.size,before.mtimeNs,before.ctimeNs].map(String)});
          }

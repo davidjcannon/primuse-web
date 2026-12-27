@@ -35,12 +35,12 @@ Focus the initial product on Navidrome. Use SMB to access the same audio files N
 - [ ] Extend the existing read-only metadata mapping preview to support Windows UNC paths (e.g. `\\\\192.168.1.200\\Music\\Library`) and mapped drives, while retaining POSIX/Docker mount mappings. Resolve the actual share/directory and permissions for the backend process, not the browser.
 - [ ] Use Navidrome's Report Real Path support to map an exact song ID to the underlying file. Require explicitly allowed roots, segment-aware path mapping, administrator authorization, file identity and size checks, no traversal or escaping through symlinks/reparse points, and no arbitrary client-supplied filesystem paths.
 - [ ] Read existing tags from M4A/AAC, MP3 and FLAC and show them in a single-track editor accessible from library and playlist views without leaving the current list. Include title, artist, album, album artist, genre, year, track/disc number and other supported fields; preserve unrelated tags, artwork and audio data.
-- [ ] Implement a safe write transaction: preview changes, require explicit confirmation, detect concurrent external changes, make a recoverable backup, use a verified safe replacement strategy on the configured filesystem/share, re-read and verify the result, and support rollback. Experimental single-track local Linux save is implemented; automatic rollback and Windows/SMB writes are pending. Disable writes on unsupported filesystems or if safety checks fail; never silently overwrite or discard tags.
+- [ ] Implement a safe write transaction: preview changes, require explicit confirmation, detect concurrent external changes, make a recoverable backup, use a verified safe replacement strategy on the configured filesystem/share, re-read and verify the result, and support rollback. Experimental single-track Linux and Windows save paths are implemented; Windows/SMB acceptance and automated rollback are pending. Disable writes on unsupported filesystems or if safety checks fail; never silently overwrite or discard tags.
 - [ ] Request an authorized Navidrome rescan after successful writes and refresh displayed metadata (optional request implemented; catalog auto-refresh remains pending). Handle failed rescans separately from successful file edits. Never require a direct Navidrome database modification.
 - [ ] Validate Windows UNC over SMB and NAS-mounted library workflows with temporary test files and then opt-in live acceptance, including disconnects, read-only permissions, mismatches, backup/rollback and preservation of existing metadata. Test normal Navidrome playback with file access disabled.
 - [ ] Keep catalog, playlists and playback operations source-aware internally so more source connectors can be added later. Standalone SMB library ingestion, SMB-only playback, multi-source aggregation and source-independent application access are explicitly deferred.
 
-Single-track tag editing is a priority in M1a; bulk editing and advanced metadata features follow in M4. The Settings dialog is implemented; Windows UNC mapping and read-only desktop mapping configuration are implemented but require physical Windows/SMB validation; in-app connection/file mapping configuration remain open. Confirmed single-track M4A saves are implemented for supported local Linux filesystems only; Windows/SMB remains read-only. The existing read-only POSIX path mapping provides the verification boundary.
+Single-track tag editing is a priority in M1a; bulk editing and advanced metadata features follow in M4. The Settings dialog is implemented; Windows UNC mapping and opt-in desktop saving configuration are implemented but require physical Windows/SMB validation; in-app connection/file mapping configuration remain open. Confirmed single-track M4A saves have separate Linux and experimental Windows writers; real Windows/SMB acceptance remains pending and saving is disabled by default. The existing read-only POSIX path mapping provides the verification boundary.
 
 ## Native reference map
 - `PrimuseKit/Sources/PrimuseKit/Streaming/SubsonicStreamResolver.swift`: salted token authentication and stream compatibility.
@@ -62,7 +62,7 @@ Use Node 24 and a Navidrome server you administer. The current preview configure
 - GET /api/lyrics?id=... (OpenSubsonic structured main lyric track)
 - GET /api/motion/status; GET /api/motion?id=... (optional silent MP4)
 - GET /api/metadata/status; GET /api/metadata/preview?id=... (optional read-only path and file-size verification)
-- GET /api/metadata/tags/status; GET /api/metadata/tags?id=...; POST /api/metadata/tags/preview?id=...; POST /api/metadata/tags/apply?id=... (confirmed session-bound token, experimental Linux-only opt-in)
+- GET /api/metadata/tags/status; GET /api/metadata/tags?id=...; POST /api/metadata/tags/preview?id=...; POST /api/metadata/tags/apply?id=... (confirmed session-bound token, experimental opt-in)
 - GET /api/health
 
 The API never accepts a destination URL from a client. Upstream redirects are denied. Keep a trusted Navidrome server URL (HTTPS whenever traffic leaves the trusted LAN). Only the explicit media endpoints can return media data; no arbitrary API forwarding. Do not log request URLs containing upstream authentication tokens. Authentication is deliberately basic in this development milestone: global login rate limit and per-process session limit; production hardening and live testing remain outstanding.
@@ -138,13 +138,13 @@ Open Playlists and expand Smart playlist builder. Name the playlist, choose All 
 The built web app supplies a standalone web app manifest, original Primuse Web icons and a network-only service worker. Use the browser's install or Add to Home Screen option after opening the app through a trusted HTTPS reverse proxy. On iPhone/iPad, use Safari's Share menu and Add to Home Screen. The service worker registers only in a secure context in production, and intercepts only root-page navigation; it shows a generic reconnect page when the network is unreachable. No API responses, audio, lyrics, artwork, credentials or personal library data are written to Cache Storage. Offline music and background playback guarantees are not implemented. Native install UI, iOS background playback and physical devices still require acceptance testing. For development verification, run `npm run build`, `npm test`, and `CHROMIUM_PATH=/path/to/chromium node test/browser-pwa.mjs` (omit CHROMIUM_PATH when using Playwright's installed browser). The browser test uses a local mock server and checks manifest, service worker activation, offline fallback, empty Cache Storage, reconnection and logout. TV keyboard navigation and a Windows local launcher are available; real-device acceptance and an optional native wrapper remain open.
 
 ## Windows PC preview — no Primuse Docker container required
-Navidrome can stay on your NAS while the Primuse Web server runs locally on your Windows PC. Install [Node.js 24 or later](https://nodejs.org/), extract the development branch ZIP to a normal writable folder, open the `web` directory and double-click **Start Primuse Web.cmd**. The first launch installs the pinned dependencies (internet access required), then builds and starts the app, prompts for your Navidrome address, and opens your default browser to `http://127.0.0.1:8088/`. For example, enter `http://192.168.1.200:4533` if that is your Navidrome address. Sign in normally in the browser. Only the server URL is saved under `%LOCALAPPDATA%/Primuse Web/settings.json`; the password stays in the same bounded server memory used by the NAS deployment. Close the launcher window to stop the server. Use **Configure Primuse Web.cmd** to change the server address, then restart. The desktop launcher binds to loopback only, rejects other Host headers, and allows optional read-only file mapping via Configure Music Files.cmd; motion provider configuration remains disabled in the local launcher. No Docker or PowerShell is necessary. For a standalone app window, use the browser's install option where supported; this is not a native executable installer. A port collision fails rather than silently connecting to another service. Automated tests validate URL-only settings and the local HTTP boundary; the Windows batch launch and native installation UI have not yet been tested on a physical Windows PC.
+Navidrome can stay on your NAS while the Primuse Web server runs locally on your Windows PC. Install [Node.js 24 or later](https://nodejs.org/), extract the development branch ZIP to a normal writable folder, open the `web` directory and double-click **Start Primuse Web.cmd**. The first launch installs the pinned dependencies (internet access required), then builds and starts the app, prompts for your Navidrome address, and opens your default browser to `http://127.0.0.1:8088/`. For example, enter `http://192.168.1.200:4533` if that is your Navidrome address. Sign in normally in the browser. Only the server URL is saved under `%LOCALAPPDATA%/Primuse Web/settings.json`; the password stays in the same bounded server memory used by the NAS deployment. Close the launcher window to stop the server. Use **Configure Primuse Web.cmd** to change the server address, then restart. The desktop launcher binds to loopback only, rejects other Host headers, and allows optional file mapping and experimental Windows saving via Configure Music Files.cmd; motion provider configuration remains disabled in the local launcher. No Docker or PowerShell is necessary. For a standalone app window, use the browser's install option where supported; this is not a native executable installer. A port collision fails rather than silently connecting to another service. Automated tests validate URL-only settings and the local HTTP boundary; the Windows batch launch and native installation UI have not yet been tested on a physical Windows PC.
 
 ## TV mode (M5 preview)
 Enable TV mode on sign-in or in Settings, or open the app with `?tv=1` (use `?tv=0` to explicitly start without it). It enlarges controls on wide displays, highlights focus and maps directional keys to nearby enabled controls without wrapping. Enter activates the focused button; Escape/Back returns from album/playlist detail or dismisses supported dialogs. Text caret, select and slider native arrow behavior is preserved where applicable; Tab remains available. D-pad focus stays inside open dialogs. The preference is saved in the browser when storage permits. A Chromium smoke test (`node test/browser-tv.mjs`) exercises simulated arrows, Enter, modal focus and Back/Escape, and opt-out persistence. Physical LG/Google TV browser behavior, native remote Back handling, codec compatibility and focus behavior on older browsers remain unverified.
 
 ## Settings (M1a preview)
-Select Settings from the sidebar. The dialog includes a real authenticated Navidrome ping (Test connection), account and deployment configuration guidance, browser/account-local library density, TV mode, current volume, the global saved-offset switch, opt-in session scrobbling, and file-mapping/motion-bridge configuration status. Only validated non-secret density is stored in the new local browser preference record; credentials remain server-side. The test never accepts a client-supplied URL or returns upstream URLs or credentials. Music file access status indicates whether preview is configured for the account, not a verified path or write authorization. The Windows configuration launcher is still the supported way to change server addresses; in-app server and SMB/UNC configuration, scan controls and tag writes remain open. The separate Configure Music Files.cmd launcher configures read-only file mapping. The Chromium keyboard smoke test also verifies the connection test, density/offset persistence and scrobble opt-in reset. The PWA and player smoke tests pass separately.
+Select Settings from the sidebar. The dialog includes a real authenticated Navidrome ping (Test connection), account and deployment configuration guidance, browser/account-local library density, TV mode, current volume, the global saved-offset switch, opt-in session scrobbling, and file-mapping/motion-bridge configuration status. Only validated non-secret density is stored in the new local browser preference record; credentials remain server-side. The test never accepts a client-supplied URL or returns upstream URLs or credentials. Music file access status indicates whether preview is configured for the account, not a verified path or write authorization. The Windows configuration launcher is still the supported way to change server addresses; in-app server and SMB/UNC configuration, scan controls and tag writes remain open. The separate Configure Music Files.cmd launcher configures file mapping and explicit Windows test-save opt-in. The Chromium keyboard smoke test also verifies the connection test, density/offset persistence and scrobble opt-in reset. The PWA and player smoke tests pass separately.
 
 ## Windows music file access (read-only M1a)
 1. Enable Navidrome's Report Real Path setting, then determine the absolute POSIX path prefix Navidrome actually reports for the library (for example `/music`, not a Windows path).
@@ -152,22 +152,22 @@ Select Settings from the sidebar. The dialog includes a real authenticated Navid
 3. Enter the Navidrome prefix, an explicit matching Windows UNC share/folder such as `\\\\NAS\\Music\\Library` or an absolute mapped-drive folder such as `Z:\\Library`, and the Navidrome administrator username permitted to inspect files. Drive roots, administrative shares, device namespaces, alternate data streams, unsafe Win32 filenames and ambiguous path segments are rejected. The UNC share root is permitted only as an explicit configured share. Nothing is mounted or modified by the launcher; it saves only the mapping and username in local settings, never SMB credentials. Changing the Navidrome server clears the mapping. Type `disable` at the prefix prompt to disable it.
 4. Restart Primuse Web, sign in as that administrator, select a track, and use Now Playing > Metadata file mapping > Check file mapping. This checks exact upstream ID, administrator role, path prefix, canonical path, regular single-link file, file identity and size. It opens only read-only and allows one mapping check at a time. SMB servers that do not report a usable file identity, or that resolve the root to a different path/namespace, fail closed. Windows canonical comparisons tolerate case and trailing separator differences only; the check does **not** prove that all reparse-point/race conditions are safe for writes, nor that the file's embedded tags identify the expected song.
 
-Windows path parsing and adversarial cases run on the Linux test environment, plus a desktop API test against a temporary POSIX fixture. Actual UNC/mapped-drive behavior, share authentication, disconnects and reparse handling require Windows acceptance before enabling writes. The mapping milestone passed 36 automated tests; the subsequent embedded-tag milestone verified the full build, 37 tests and four Chromium smoke tests. The embedded M4A tag reader/proposal verifier is now implemented as described below; Windows/SMB metadata writes remain disabled.
+Windows path parsing and adversarial cases run on the Linux test environment, plus a desktop API test against a temporary POSIX fixture. Actual UNC/mapped-drive behavior, share authentication, disconnects and reparse handling require Windows acceptance before enabling writes. The mapping milestone passed 36 automated tests; the subsequent embedded-tag milestone verified the full build, 37 tests and four Chromium smoke tests. The embedded M4A tag reader/proposal verifier is now implemented as described below; Windows/SMB metadata writes are opt-in and require acceptance testing.
 
 ## Embedded M4A/AAC tags (read-only editor, M1a)
 With verified music file mapping configured, install [Python 3.11+ for Windows](https://www.python.org/downloads/windows/) with the Python launcher enabled and double-click **Install Metadata Support.cmd** once (installs the pinned `mutagen==1.47.0` package in the Windows user's Python environment). Restart Primuse Web. Select **Tags** beside a song in an album, search results, favorites or playlist; no playback or navigation change is necessary. Choose Load embedded tags. Edit title, artist, album, album artist, date/year, comment or genres (one value per line). **Add genre** appends a distinct value to the existing list without replacing it; Verify proposed tags shows the actual before/after values. More standard tags includes composer, grouping, copyright, track/disc numbers (number or number/total) and BPM. Other formats remain pending.
 
 The Node backend opens the mapped resource read-only using the same exact-ID/admin/path/identity checks and copies at most 128 MiB through the verified file handle into a private temporary directory on the host. The local Mutagen helper receives only the copy, never the original SMB/NAS path. It verifies the SHA-256 revision, normalized title/artist/album identity (some multi-artist or stale catalog entries may require a rescan before preview succeeds), writes the requested fields to the copy, reopens it, compares all unrelated tags readable by Mutagen including artwork/freeform values, and checks the MP4 media-data box hashes. The backend rechecks file identity and timestamps after the operation. It deletes the copy on normal completion; an abrupt process interruption can leave local temporary files. The preview is not a guarantee about every MP4 atom, NAS filesystem attribute or atomic write behavior. The read-only editor remains the default; see the separate opt-in Linux save workflow below.
 
-For Docker use the existing read-only overlay (`METADATA_TAG_PREVIEW=1`); the Docker recipe installs Python and Debian's Mutagen and the overlay provides a size-limited temporary filesystem. The Docker image has not been built here. For Windows the local launcher enables the read-only tag API only when a mapping is configured; missing Python/Mutagen is reported when loading metadata. Tests run against a synthetic silent AAC fixture, including an embedded image, unrelated/freeform tags, stale revisions, mismatched identity, Unicode and original-byte preservation. `node test/browser-tags.mjs` requires Python/Mutagen and Chromium; verifies the library entry point, genre append/deduplication, verified preview, unchanged original and mobile layout. All 39 tests ran with Mutagen installed, and all four Chromium smoke tests passed. Actual Windows/SMB file identity and Python launcher behavior remain unverified on a physical PC.
+For Docker use the existing read-only overlay (`METADATA_TAG_PREVIEW=1`); the Docker recipe installs Python and Debian's Mutagen and the overlay provides a size-limited temporary filesystem. The Docker image has not been built here. For Windows the local launcher enables the tag API only when a mapping is configured; missing Python/Mutagen is reported when loading metadata. Tests run against a synthetic silent AAC fixture, including an embedded image, unrelated/freeform tags, stale revisions, mismatched identity, Unicode and original-byte preservation. `node test/browser-tags.mjs` requires Python/Mutagen and Chromium; verifies the library entry point, genre append/deduplication, verified preview, unchanged original and mobile layout. All 39 tests ran with Mutagen installed, and all four Chromium smoke tests passed. Actual Windows/SMB file identity and Python launcher behavior remain unverified on a physical PC.
 
 ## Additional standard and custom tags (M1a)
-The M4A editor now has More standard tags and an **Add tag** control. Type a custom name such as `MOOD`, `LABEL`, `ISRC`, `BARCODE`, `CATALOGNUMBER`, `LANGUAGE` or your own named text field. Values are multi-valued, one per line. Existing editable iTunes UTF-8 freeform text tags are discovered automatically, shown as named fields and may be previewed for editing or removal; new names are canonicalized to uppercase, while existing atom spelling is preserved. Standard track/disc numbers and BPM use native typed MP4 atoms. New custom text fields use `----:com.apple.iTunes:NAME`. Names, values and counts are bounded; standard aliases, iTunes playback-critical names, binary or ambiguous case-duplicate custom tags are not edited. Other namespaces, unsupported values, artwork and unrelated readable metadata remain preserved by verification. Navidrome can import custom tags; some require its [custom tag configuration](https://navidrome.org/docs/usage/customtags/) to become available for display/filtering. This does not change Navidrome configuration or its live library. Preview changes only apply to a temporary copy; the separate Linux save workflow can apply a confirmed proposal. The expanded synthetic integration test checks freeform additions/updates/removals, numeric tags, unsupported/ambiguous tag rejection and original byte preservation. The browser editor smoke test verifies adding a named multi-valued tag and track number. All 39 automated tests and four Chromium smoke tests passed. Windows/SMB and Docker deployment acceptance remain open.
+The M4A editor now has More standard tags and an **Add tag** control. Type a custom name such as `MOOD`, `LABEL`, `ISRC`, `BARCODE`, `CATALOGNUMBER`, `LANGUAGE` or your own named text field. Values are multi-valued, one per line. Existing editable iTunes UTF-8 freeform text tags are discovered automatically, shown as named fields and may be previewed for editing or removal; new names are canonicalized to uppercase, while existing atom spelling is preserved. Standard track/disc numbers and BPM use native typed MP4 atoms. New custom text fields use `----:com.apple.iTunes:NAME`. Names, values and counts are bounded; standard aliases, iTunes playback-critical names, binary or ambiguous case-duplicate custom tags are not edited. Other namespaces, unsupported values, artwork and unrelated readable metadata remain preserved by verification. Navidrome can import custom tags; some require its [custom tag configuration](https://navidrome.org/docs/usage/customtags/) to become available for display/filtering. This does not change Navidrome configuration or its live library. Preview changes only apply to a temporary copy; the separate save workflow can apply a confirmed proposal. The expanded synthetic integration test checks freeform additions/updates/removals, numeric tags, unsupported/ambiguous tag rejection and original byte preservation. The browser editor smoke test verifies adding a named multi-valued tag and track number. All 39 automated tests and four Chromium smoke tests passed. Windows/SMB and Docker deployment acceptance remain open.
 
 
 ## Confirmed single-track M4A file saving (experimental local Linux only)
 
-**Default remains read-only. Do not enable this against a live music library yet.** The Windows launcher and all Windows UNC/mapped-drive shares remain read-only. CIFS/SMB, NFS, tmpfs and unknown filesystem types are refused; the Linux helper recognizes ext-family, XFS, Btrfs and overlay filesystem types and requires a successful native atomic exchange. Only ext4 was exercised for actual saves here. Docker deployment, UGREEN NAS and physical Windows/SMB acceptance remain pending.
+**Default remains read-only. Do not enable this against a live music library yet.** This section describes Linux only; see the separate Windows procedure below. On Linux, CIFS/SMB, NFS, tmpfs and unknown filesystem types are refused; the Linux helper recognizes ext-family, XFS, Btrfs and overlay filesystem types and requires a successful native atomic exchange. Only ext4 was exercised for actual saves here. Docker deployment, UGREEN NAS and physical Windows/SMB acceptance remain pending.
 
 For a disposable Linux test library only, configure the existing path mapping and `METADATA_TAG_PREVIEW=1`, then set `METADATA_WRITE_ENABLED=1` and `METADATA_BACKUP_ROOT` to an existing absolute, non-symlink directory outside the mapped music root, owned by the service UID with mode 0700. Music and backup directories must support local filesystem operations and be writable by the service. Do not run the app as root to bypass permissions. The optional `compose.metadata-write.yaml` override is separate from the default and read-only preview override. Use it only with a disposable Navidrome catalog indexing the same disposable files. Do not combine the two metadata overrides.
 
@@ -184,3 +184,89 @@ Safety properties:
 
 The automated test uses a disposable synthetic silent M4A on ext4 and a mock Navidrome server: exact backup, source/preview checks, confirmed save, preserved mode and xattr, custom tag/genre readback, cross-session/refused/stale/replayed saves and optional rescan. The additional Chromium test exercises the explicit confirmation and real fixture save (`PRIMUSE_TEST_WRITE=1 node test/browser-tags.mjs`). Existing preview tests continue to assert zero changes to the mapped source without confirmation. No user's live music, NAS, Navidrome database or Windows share was accessed.
 
+
+## Windows desktop metadata saving (experimental; no Docker)
+
+Windows uses its existing SMB client, not a container or Navidrome database
+write. Use a **disposable test catalog/library** first. Do not enable this on
+your main library until native Windows and the actual NAS share pass acceptance.
+
+1. Install Python 3.11+ with the Windows Python launcher and run **Install
+   Metadata Support.cmd**. The existing Mutagen editor supports M4A only.
+2. Create a dedicated, private, writable backup folder in File Explorer,
+   outside **every** directory Navidrome indexes. For example, if the music
+   root is `\\NAS\Share\Music\Library`, use
+   `\\NAS\Share\Metadata-Backups` (adjust to the actual share
+   and ensure Navidrome does not index it). Use Windows-managed SMB credentials;
+   the app never stores them. The Windows user needs read/create/rename/delete
+   permissions on the test music folder and backup folder. Use a canonical
+   UNC path if a mapped drive resolves to another namespace.
+3. Close Primuse Web. Run **Configure Music Files.cmd**, enter the actual
+   Navidrome real-path prefix, matching Windows directory and administrator
+   username, type `ENABLE` at the experimental saving prompt, and enter
+   the existing backup folder. Enter alone leaves saving disabled. A server
+   change clears both mapping and write configuration.
+4. Restart, sign in, open Tags on a test M4A, load embedded tags, edit, verify,
+   and explicitly confirm Save to music file. A successful save shows the
+   transaction ID and optional rescan result. Check the original audio and
+   embedded tags in an independent player/tag tool, and check Navidrome after
+   its scan. No manual database modifications are needed.
+
+The Windows writer copies the original bytes to
+`<backup root>/<transaction>/original.m4a`, flushes and hashes them, records
+`prepared.json`, then stages the already-verified edited bytes next to the
+track with a non-audio extension. It uses native `ReplaceFileW` (with an
+adjacent displaced-original file; no ignore-merge flags), not an in-place
+overwrite or delete-and-copy fallback. A read handle denies concurrent write
+opens; directory/reparse, source identity, size, hash, visible permissions
+and staged bytes are checked. It verifies the replacement and displaced
+original hashes, Windows owner/group/DACL, basic exposed attributes and new
+mtime before recording `committed.json`. Native Windows security descriptors
+do not prove preservation of NAS-specific Linux xattrs, server-side ACL
+semantics, all alternate streams, SMB crash durability or protection from
+non-cooperating directory renames. Unsupported replacement/permission
+operations fail closed; errors after replacement begins are uncertain, not
+reported as success. Keep both backup and displaced original; neither is
+pruned automatically.
+
+A `.primuse-windows-write.lock` in the backup root prevents another save
+during an active transaction and remains if the helper crashes or the
+replacement outcome is uncertain. Stop all writers, inspect the transaction
+journal, compare SHA-256 of original/target/stage/displaced files and preserve
+every version before restoring manually. Do not remove the lock until the
+outcome is verified and recovery is complete. Pre-replacement failures can
+leave partial backups or staging files; no replacement has been attempted.
+There is no automated restore UI yet. Keep the backup folder private and
+maintain a separate independent backup for NAS/drive failure.
+
+### Windows acceptance checks
+
+Run from the web directory (Command Prompt, not PowerShell):
+```cmd
+node --test test/windows-write-helper.test.ts test/desktop.test.ts test/tag-write.test.ts
+```
+To exercise the same confirmed-save integration test on SMB, set the root to
+an existing disposable, writable test share directory. The test creates a
+unique subfolder, synthetic silent fixture and backup directory, uses a mock
+Navidrome server and removes its own subfolder afterward:
+```cmd
+set "PRIMUSE_TEST_SMB_ROOT=\\NAS\Share\DisposableTest"
+node --test test/tag-write.test.ts
+set PRIMUSE_TEST_SMB_ROOT=
+```
+Also test denied backup permissions, file open for writing in another editor,
+NAS disconnect before and during replacement, retained lock/journal and
+manual recovery using disposable files only. The simulation tests cover
+backup integrity, stale source refusal, backup-root confinement and ambiguous
+replacement recovery; native ReplaceFileW and the actual NAS have not been
+tested in the Linux development environment. The Linux writer and Docker
+configuration are unchanged. Remaining M1a work: Windows/SMB acceptance,
+guarded restore and backup retention, catalog refresh after rescan, in-app
+file mapping/settings; MP3/FLAC, artwork editing, batch tags and advanced
+metadata are subsequent work.
+
+Development verification for this Windows writer change: production TypeScript/Vite
+build, all 42 Node tests (including the four Python transaction subtests), and
+Chromium confirmed-save smoke passed on Linux with Mutagen 1.47.0. The native
+Windows replacement and physical share tests remain unverified. The full
+upstream Swift architecture gate was not available in this web-only workspace.

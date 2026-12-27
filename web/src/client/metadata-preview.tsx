@@ -20,6 +20,6 @@ export function MetadataPreview({id}:{id:string}){
     <p>Read-only: check whether the reported path matches a mounted file. Audio tags will not change.</p>
     <button disabled={busy} onClick={()=>void check()}>{busy?'Checking…':'Check file mapping'}</button>
     {error&&<p role="alert" className="error">{error}</p>}
-    {preview?.id===id&&<div role="status"><p>Path and file size match.</p><dl><dt>Navidrome path</dt><dd>{preview.reportedPath}</dd><dt>Mapped container path</dt><dd>{preview.mappedPath}</dd><dt>File size</dt><dd>{preview.size.toLocaleString()} bytes</dd></dl><small>File contents and embedded tags have not been verified.</small></div>}
+    {preview?.id===id&&<div role="status"><p>Path and file size match.</p><dl><dt>Navidrome path</dt><dd>{preview.reportedPath}</dd><dt>Mapped file path</dt><dd>{preview.mappedPath}</dd><dt>File size</dt><dd>{preview.size.toLocaleString()} bytes</dd></dl><small>File contents and embedded tags have not been verified.</small></div>}
   </details>;
 }

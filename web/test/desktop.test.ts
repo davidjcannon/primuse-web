@@ -75,3 +75,21 @@ test('desktop mapping preview uses the configured account and exact upstream son
  assert.equal((await result.json()).mappedPath,join(dir,'track.m4a'));
  assert.deepEqual(await readFile(join(dir,'track.m4a')),bytes);
 });
+
+test('explicit backup root is outside mapped library, preserved only for same server and mapping',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'primuse-desktop-backup-'));
+ t.after(()=>rm(dir,{recursive:true,force:true}));
+ const file=join(dir,'settings.json'),music=join(dir,'music'),backup=join(dir,'backups');
+ const mapping={sourcePrefix:'/music',mountRoot:music,username:'owner'};
+ await saveDesktopURL(file,'http://server-one:4533');
+ await assert.rejects(saveDesktopMapping(file,mapping,join(music,'backups')));
+ await saveDesktopMapping(file,mapping,backup);
+ assert.equal((await readDesktopSettings(file))?.tagBackupRoot,backup);
+ await saveDesktopURL(file,'http://server-one:4533/');
+ assert.equal((await readDesktopSettings(file))?.tagBackupRoot,backup);
+ await saveDesktopMapping(file,mapping);
+ assert.equal((await readDesktopSettings(file))?.tagBackupRoot,undefined);
+ await saveDesktopMapping(file,mapping,backup);
+ await saveDesktopURL(file,'http://server-two:4533');
+ assert.equal((await readDesktopSettings(file))?.tagBackupRoot,undefined);
+});

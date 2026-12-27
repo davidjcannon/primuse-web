@@ -3,7 +3,7 @@ import {createApp} from './http.ts';
 import {validateMapping,type PathMappingConfig} from './path-policy.ts';
 import {subsonicURL} from '../core/subsonic.ts';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
-import {dirname,join} from 'node:path';
+import {dirname,join,relative,isAbsolute,sep} from 'node:path';
 import {homedir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {createInterface} from 'node:readline/promises';
@@ -18,13 +18,20 @@ export function validateDesktopURL(input:unknown):string {
   subsonicURL(url.href,'ping',{username:'',password:''});
   return url.href.replace(/\/+$/,'');
 }
-type DesktopSettings={navidromeURL:string;pathMapping?:PathMappingConfig};
+type DesktopSettings={navidromeURL:string;pathMapping?:PathMappingConfig;tagBackupRoot?:string};
 function checkedMapping(value:unknown):PathMappingConfig{
   if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Invalid music file mapping');
   const data=value as Record<string,unknown>;
   if(Object.keys(data).length!==3||typeof data.sourcePrefix!=='string'||typeof data.mountRoot!=='string'||typeof data.username!=='string')throw Error('Invalid music file mapping');
   const policy=validateMapping({sourcePrefix:data.sourcePrefix,mountRoot:data.mountRoot,username:data.username});
   return {sourcePrefix:'/'+policy.source.join('/'),mountRoot:policy.root,username:policy.username};
+}
+function checkedBackupRoot(value:unknown,mapping:PathMappingConfig){
+  if(typeof value!=='string')throw Error('Invalid metadata backup folder.');
+  const root=validateMapping({...mapping,mountRoot:value}).root;
+  const rel=relative(mapping.mountRoot,root);
+  if(!rel||(!isAbsolute(rel)&&rel!=='..'&&!rel.startsWith('..'+sep)))throw Error('Backup folder must be outside the mapped music library.');
+  return root;
 }
 export async function readDesktopSettings(file:string):Promise<DesktopSettings|null>{
   let raw:string;
@@ -33,6 +40,10 @@ export async function readDesktopSettings(file:string):Promise<DesktopSettings|n
   const value=JSON.parse(raw);
   const settings:DesktopSettings={navidromeURL:validateDesktopURL(value?.navidromeURL)};
   if(value?.pathMapping!==undefined)settings.pathMapping=checkedMapping(value.pathMapping);
+  if(value?.tagBackupRoot!==undefined){
+    if(!settings.pathMapping)throw Error('Music mapping is required for metadata saving.');
+    settings.tagBackupRoot=checkedBackupRoot(value.tagBackupRoot,settings.pathMapping);
+  }
   return settings;
 }
 export async function readDesktopURL(file:string){return (await readDesktopSettings(file))?.navidromeURL??null;}
@@ -44,15 +55,17 @@ export async function saveDesktopURL(file:string,url:string){
   const navidromeURL=validateDesktopURL(url);
   // A server change invalidates the previous server-specific mapping.
   const previous=await readDesktopSettings(file).catch(()=>null);
-  await saveSettings(file,{navidromeURL,...(previous?.navidromeURL===navidromeURL&&previous.pathMapping?{pathMapping:previous.pathMapping}:{})});
+  await saveSettings(file,{navidromeURL,...(previous?.navidromeURL===navidromeURL&&previous.pathMapping?{pathMapping:previous.pathMapping,...(previous.tagBackupRoot?{tagBackupRoot:previous.tagBackupRoot}:{})}:{})});
 }
-export async function saveDesktopMapping(file:string,mapping:PathMappingConfig|null){
+export async function saveDesktopMapping(file:string,mapping:PathMappingConfig|null,backupRoot?:string){
   const previous=await readDesktopSettings(file);
   if(!previous)throw Error('First configure your Navidrome server using Configure Primuse Web.cmd.');
-  await saveSettings(file,{navidromeURL:previous.navidromeURL,...(mapping?{pathMapping:checkedMapping(mapping)}:{})});
+  const checked=mapping?checkedMapping(mapping):undefined;
+  if(backupRoot&&!checked)throw Error('Music mapping is required for metadata saving.');
+  await saveSettings(file,{navidromeURL:previous.navidromeURL,...(checked?{pathMapping:checked,...(backupRoot?{tagBackupRoot:checkedBackupRoot(backupRoot,checked)}:{})}:{})});
 }
-export function createDesktopApp(navidromeURL:string,frontendRoot=fileURLToPath(new URL('../../dist/',import.meta.url)),pathMapping?:PathMappingConfig){
-  return createApp({navidromeURL:validateDesktopURL(navidromeURL),frontendRoot,secureCookie:false,loopbackOnly:true,pathMapping,tagPreview:!!pathMapping});
+export function createDesktopApp(navidromeURL:string,frontendRoot=fileURLToPath(new URL('../../dist/',import.meta.url)),pathMapping?:PathMappingConfig,tagBackupRoot?:string){
+  return createApp({navidromeURL:validateDesktopURL(navidromeURL),frontendRoot,secureCookie:false,loopbackOnly:true,pathMapping,tagPreview:!!pathMapping,tagBackupRoot:process.platform==='win32'&&pathMapping&&tagBackupRoot?checkedBackupRoot(tagBackupRoot,pathMapping):undefined});
 }
 async function askURL(previous:string|null){
   const prompt=createInterface({input:process.stdin,output:process.stdout});
@@ -69,14 +82,25 @@ async function configureMusic(file:string){
   const previous=settings.pathMapping;
   const prompt=createInterface({input:process.stdin,output:process.stdout});
   try{
-    console.log('Read-only music path mapping. Use the same library Navidrome indexes. No audio files will be edited.');
+    console.log('Music path mapping. Use the same library Navidrome indexes. Saving is disabled by default.');
     console.log('Access the share using your Windows user account first. Do not enter SMB passwords here.');
     const prefix=await prompt.question('Navidrome real path prefix ['+(previous?.sourcePrefix??'/music')+'] (or type disable): ');
     if(prefix.trim().toLowerCase()==='disable'){await saveDesktopMapping(file,null);console.log('Music file access disabled.');return;}
     const root=await prompt.question('Music folder (absolute UNC or mapped drive folder)'+(previous?' ['+previous.mountRoot+']':'')+': ');
     const user=await prompt.question('Allowed Navidrome administrator username'+(previous?' ['+previous.username+']':'')+': ');
-    await saveDesktopMapping(file,{sourcePrefix:prefix.trim()||previous?.sourcePrefix||'/music',mountRoot:root.trim()||previous?.mountRoot||'',username:user.trim()||previous?.username||''});
-    console.log('Read-only mapping saved. Restart Primuse Web and test a track in Now Playing > Metadata file mapping.');
+    const mapping=checkedMapping({sourcePrefix:prefix.trim()||previous?.sourcePrefix||'/music',mountRoot:root.trim()||previous?.mountRoot||'',username:user.trim()||previous?.username||''});
+    let backupRoot:string|undefined;
+    if(process.platform==='win32'){
+      console.log('Experimental M4A saving: use a disposable test library only. Do not use your live library yet.');
+      const choice=await prompt.question('Type ENABLE to allow confirmed metadata saves, or Enter for read-only: ');
+      if(choice.trim()==='ENABLE'){
+        const backup=await prompt.question('Existing backup directory outside all Navidrome scan roots (UNC or drive folder)'+(settings.tagBackupRoot?' ['+settings.tagBackupRoot+']':'')+': ');
+        backupRoot=checkedBackupRoot(backup.trim()||settings.tagBackupRoot||'',mapping);
+      }
+    }
+    await saveDesktopMapping(file,mapping,backupRoot);
+    console.log(backupRoot?'Experimental Windows saving configured. Test only on disposable files.':'Read-only mapping saved.');
+    console.log('Restart Primuse Web and test a track in Now Playing > Metadata file mapping.');
   }finally{prompt.close();}
 }
 async function main(){
@@ -94,7 +118,7 @@ async function main(){
   const frontend=fileURLToPath(new URL('../../dist/',import.meta.url));
   await readFile(join(frontend,'index.html'));
   const settings=await readDesktopSettings(config);
-  const app=createDesktopApp(url,frontend,settings?.pathMapping);
+  const app=createDesktopApp(url,frontend,settings?.pathMapping,settings?.tagBackupRoot);
   app.requestTimeout=30_000;app.headersTimeout=10_000;
   app.on('error',(error:NodeJS.ErrnoException)=>{
     console.error(error.code==='EADDRINUSE'?'Port 8088 is in use. Close the existing Primuse Web instance or other app using that port.':'Unable to start the local Primuse Web server.');
