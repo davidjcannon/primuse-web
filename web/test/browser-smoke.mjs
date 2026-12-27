@@ -55,6 +55,19 @@ try{
   await page.getByRole('button',{name:'Add song',exact:true}).click();
   await page.getByRole('dialog',{name:'Add to playlist'}).waitFor({state:'hidden'});
   await page.getByRole('button',{name:/Playlists/}).click();
+  await page.getByLabel('Group name').fill('My group');
+  await page.getByRole('button',{name:'Create group',exact:true}).click();
+  await page.getByLabel('Group for Demo playlist').selectOption({label:'My group'});
+  assert.equal(await page.getByLabel('Group for Demo playlist').locator('option:checked').textContent(),'My group');
+  await page.reload();
+  await page.getByRole('button',{name:/Playlists/}).click();
+  await page.getByRole('heading',{name:'My group'}).waitFor();
+  assert.equal(await page.getByLabel('Group for Demo playlist').locator('option:checked').textContent(),'My group');
+  page.once('dialog',d=>d.accept());
+  await page.getByRole('button',{name:'Remove group',exact:true}).click();
+  assert.equal(await page.getByLabel('Group for Demo playlist').inputValue(),'');
+  assert.equal(playlist.name,'Demo playlist');
+  assert.equal(playlist.entry.length,1);
   await page.getByRole('button',{name:/Demo playlist/}).click();
   await page.getByRole('button',{name:'Play First test track'}).waitFor();
   await page.getByLabel('New playlist name').fill('Renamed playlist');
@@ -69,7 +82,7 @@ try{
   await page.getByRole('button',{name:'Sign out'}).click();
   await page.getByRole('button',{name:'Sign in'}).waitFor();
   assert.deepEqual(errors,[]);
-  console.log('Browser smoke: login, album, audio playback, next, queue, search, favorites, playlist addition and rename, mobile width, logout passed');
+  console.log('Browser smoke: login, album, audio playback, next, queue, search, favorites, playlist addition and rename, group persistence and removal, mobile width, logout passed');
 }finally{
   await browser?.close();
   if(app)await new Promise(r=>app.close(r));
