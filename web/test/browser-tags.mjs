@@ -43,15 +43,22 @@ try{
  await dialog.getByLabel('Add genre',{exact:true}).fill('rock');
  await dialog.getByRole('button',{name:'Add genre',exact:true}).click();
  assert.equal(await dialog.getByLabel('Genres',{exact:true}).inputValue(),'Rock\nMetal\nHardcore');
+ await dialog.getByLabel('Tag name',{exact:true}).fill('Mood');
+ await dialog.getByRole('button',{name:'Add tag',exact:true}).click();
+ await dialog.getByLabel('Custom tag MOOD',{exact:true}).fill('Intense\nEnergetic');
+ await dialog.getByText('More standard tags',{exact:true}).click();
+ await dialog.getByLabel('Track number',{exact:true}).fill('3/12');
  await dialog.getByRole('button',{name:'Verify proposed tags'}).click();
  await dialog.getByText(/Proposal verified/).waitFor();
+ await dialog.getByText(/Intense, Energetic/).waitFor();
+ await dialog.getByText(/3\/12/).last().waitFor();
  assert.deepEqual(await readFile(path),silentM4A);
  await page.setViewportSize({width:390,height:844});
  assert.equal(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true);
  await dialog.getByRole('button',{name:'Close ×'}).click();
  await page.getByRole('heading',{name:'Test album'}).waitFor();
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
- console.log('Tag editor smoke: library entry point, read embedded genres, append/deduplicate, verified preview, original bytes unchanged, mobile dialog and return to library passed');
+ console.log('Tag editor smoke: library entry point, read embedded genres, append/deduplicate, custom tag and native number, verified preview, original bytes unchanged, mobile dialog and return to library passed');
 }finally{
  await browser?.close();if(app)await new Promise(resolve=>app.close(resolve));await new Promise(resolve=>mock.close(resolve));await rm(root,{recursive:true,force:true});
 }
