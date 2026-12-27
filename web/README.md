@@ -12,8 +12,8 @@ Independent AGPL-3.0-only web port built from the Primuse fork. Upstream native 
 
 ## Roadmap
 - [ ] M1: secure server configuration, authentication, ping, paged album/search browsing, playback/queue, Docker, tests.
-- [ ] M2: playlists, groups, favorites and scrobbling.
-- [ ] M3: synced lyrics, artwork and configurable authorized motion artwork URLs, playback offsets.
+- [x] M2: playlists, groups, favorites and scrobbling (browser-local groups; live-server acceptance pending).
+- [x] M3: synced lyrics, artwork and configurable authorized motion artwork URLs, playback offsets (live bridge and device acceptance pending).
 - [ ] M4: smart playlists and tag editing with path mapping, preview and rollback.
 - [ ] M5: TV remote navigation, mobile PWA and optional Windows wrapper.
 - [ ] M6: deployment and real-device acceptance with user; stable release requires approval.
@@ -26,7 +26,7 @@ Independent AGPL-3.0-only web port built from the Primuse fork. Upstream native 
 - `PrimuseKit/Sources/PrimuseKit/Lyrics/OpenSubsonicLyrics.swift`: line-level lyrics and timestamp policy.
 
 ## Development status
-The first runnable browser player is implemented (album browsing, song search, playback, seeking UI, volume, play album, bounded queue with add/remove/clear, logout). Eighteen automated unit/integration tests pass, along with a Chromium smoke test against a local mock server using synthetic silent WAV audio. The production frontend build and TypeScript check pass. Docker recipe and Compose are supplied, but the image has not been built in this environment. No live server or real device has been tested. Run `npm test` from this directory with Node 24. No actual Navidrome account is required for these tests. User must validate deployment on the actual UGREEN NAS and TVs before claiming real-device support.
+The first runnable browser player is implemented (album browsing, song search, playback, seeking UI, volume, play album, bounded queue with add/remove/clear, logout). Twenty-one automated unit/integration tests pass, along with a Chromium smoke test against a local mock server using synthetic silent WAV audio. The production frontend build and TypeScript check pass. Docker recipe and Compose are supplied, but the image has not been built in this environment. No live server or real device has been tested. Run `npm test` from this directory with Node 24. No actual Navidrome account is required for these tests. User must validate deployment on the actual UGREEN NAS and TVs before claiming real-device support.
 
 ## Developer API
 Use Node 24 and a Navidrome server you administer. Set `NAVIDROME_URL` to the fixed server URL, then run `node web/src/server/main.ts`. The default port is 8080. Serve through an HTTPS reverse proxy retaining the original Host header; session cookies default to Secure. For isolated local HTTP testing only, set `INSECURE_HTTP=1`. The backend must not be exposed to untrusted networks without TLS. Sessions expire after 24 hours and restart invalidates them; credentials are kept in bounded process memory, not persisted or returned to clients.
@@ -67,7 +67,7 @@ npm run build
 npx playwright install chromium
 node test/browser-smoke.mjs
 ```
-Set CHROMIUM_PATH to an existing compatible Chromium executable if browser downloads are unavailable. The smoke test exercises public static asset serving, sign-in, album selection, synthetic playback, Now Playing lyrics and seek, motion artwork opt-in and fallback, skipping, queue, search, mobile width, playlist addition and rename, favorites, group creation/assignment/reload/removal, and logout. This is not a codec compatibility or physical TV test. Apple-specific functionality is excluded. M1 remains open until the Docker image is built and deployment steps are checked.
+Set CHROMIUM_PATH to an existing compatible Chromium executable if browser downloads are unavailable. The smoke test exercises public static asset serving, sign-in, album selection, synthetic playback, Now Playing lyrics and seek, motion artwork opt-in and fallback, start/stop offsets and manual seeking, skipping, queue, search, mobile width, playlist addition and rename, favorites, group creation/assignment/reload/removal, and logout. This is not a codec compatibility or physical TV test. Apple-specific functionality is excluded. M1 remains open until the Docker image is built and deployment steps are checked.
 
 ## Playlist, favorite and scrobble behavior
 - Favorites: browse favorite songs and explicitly set/unset song favorites. The backend verifies song identity before writes and reads back the result.
@@ -86,3 +86,6 @@ By default the feature is disabled. Configure `CANVAS_BRIDGE_LOOKUP_URL` on the 
 - Protected HTTPS bridge: `https://your-host.example/canvas/private/YOUR_32_TO_128_CHARACTER_TOKEN/api/canvas`
 
 The lookup and returned signed `/video/<token>.mp4` URLs must use the same origin and prefix (excluding the private lookup segment). Do not put the private token in committed config, browser settings or logs. After opening Now Playing, explicitly enable Motion artwork. This sends the current song title, artist and album to your configured bridge, which may use external providers. Configure only a bridge and sources you have permission to use; the bridge is expected to supply silent MP4 artwork, not music. No lookup is performed without the checkbox enabled. The setting resets on closing Now Playing. The browser shows static album art when artwork is missing, unavailable, or cannot decode. Motion pauses with playback. The backend limits conversions to two requests in flight, rejects redirects and unrelated video URLs, verifies song ID and MP4 type, bounds responses to 12 MiB, and never returns the provider URL or credentials to the browser. It uses a single bounded download per displayed track. An actual bridge and target display have not been tested; browser smoke uses a local mock returning no artwork and a synthetic video-only MP4 (tests playback pause/resume when the browser supports H.264, or fallback otherwise). API tests use synthetic container bytes.
+
+## Per-track playback offsets
+Open Now Playing, expand Playback start and stop, and enter start and optional stop times in seconds. Values are saved locally per browser and login name; no tags or audio files are changed. The global Apply saved offsets checkbox and edits apply on the next fresh track start, not while a track is already playing. Start is applied once when finite duration metadata arrives; invalid bounds are ignored. Seeking is never clamped or forced back into the saved interval. A natural playback crossing of the stop advances to the next track once, or pauses at the end of the queue. A manual seek past the stop does not skip the track; returning below the stop permits a later natural crossing. The test suite uses synthetic silent audio to verify start, manual seek and natural stop. Offsets are not yet synchronized across devices.

@@ -77,7 +77,23 @@ try{
   await screen.getByRole('button',{name:'Synthetic line two'}).click();
   await page.waitForFunction(()=>document.querySelector('audio').currentTime>=5);
   await screen.locator('button[aria-current=true]').filter({hasText:'Synthetic line two'}).waitFor();
-  await screen.getByRole('button',{name:'Next track'}).click();
+  await screen.getByText('Playback start and stop',{exact:true}).click();
+  await screen.getByLabel('Start (seconds)').fill('2');
+  await screen.getByLabel('Stop (seconds)').fill('7');
+  await screen.getByRole('button',{name:'Save',exact:true}).click();
+  await screen.getByText('Saved. Applies the next time this track starts.').waitFor();
+  await screen.getByRole('button',{name:'Close now playing'}).click();
+  await page.getByRole('button',{name:'Play First test track'}).click();
+  await page.waitForFunction(()=>{const audio=document.querySelector('audio');return !audio.seeking&&audio.currentTime>=2&&audio.currentTime<4;});
+  await page.getByRole('button',{name:'Open now playing'}).click();
+  await screen.getByRole('button',{name:'Synthetic line one'}).click();
+  await page.waitForFunction(()=>{const audio=document.querySelector('audio');return !audio.seeking&&audio.currentTime<1;});
+  // Simulate an external media seek past the saved stop; it must not skip.
+  await page.evaluate(()=>{document.querySelector('audio').currentTime=10;});
+  await page.waitForFunction(()=>{const audio=document.querySelector('audio');return !audio.seeking&&audio.currentTime>=10;});
+  assert.equal(await screen.locator('h1').textContent(),'First test track');
+  // A natural crossing below the saved stop advances exactly once.
+  await page.evaluate(()=>{document.querySelector('audio').currentTime=6;});
   await screen.getByText('No lyrics available for this track.').waitFor();
   await screen.getByRole('button',{name:'Close now playing'}).click();
   await page.getByRole('button',{name:'Pause',exact:true}).waitFor();
@@ -123,7 +139,7 @@ try{
   await page.getByRole('button',{name:'Sign out'}).click();
   await page.getByRole('button',{name:'Sign in'}).waitFor();
   assert.deepEqual(errors,[]);
-  console.log('Browser smoke: login, album, audio playback, Now Playing lyrics and seek, motion opt-in and fallback, next, queue, search, favorites, playlist addition and rename, group persistence and removal, mobile width, logout passed');
+  console.log('Browser smoke: login, album, audio playback, Now Playing lyrics and seek, motion opt-in and fallback, playback offsets, next, queue, search, favorites, playlist addition and rename, group persistence and removal, mobile width, logout passed');
 }finally{
   await browser?.close();
   if(app)await new Promise(r=>app.close(r));

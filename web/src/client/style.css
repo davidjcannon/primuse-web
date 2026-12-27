@@ -38,3 +38,9 @@ button.now>div{min-width:0}
 .motion-art video.motion-ready{visibility:visible}
 .motion-status{display:block;text-align:center;font-size:.75rem;min-height:1em}
 .motion-toggle{display:flex;align-items:center;gap:.5rem;font-size:.85rem;color:var(--muted)}
+.offset-settings{width:100%;max-width:380px;margin:12px auto 0;padding:12px;border:1px solid var(--border);border-radius:10px;text-align:left}
+.offset-settings summary{cursor:pointer;font-weight:650;padding:4px}
+.offset-settings form{display:grid;gap:8px;margin-top:10px}
+.offset-settings p{font-size:.78rem;color:var(--muted);margin:6px 0}
+.offset-enabled{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:.85rem}
+.offset-inputs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.offset-inputs label{display:grid;gap:4px;font-size:.8rem}.offset-inputs input{width:100%;padding:8px}.offset-actions{display:flex;gap:8px}

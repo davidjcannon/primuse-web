@@ -6,8 +6,8 @@ import {request} from './api.ts';
 import type {Song} from './queue.ts';
 
 const time=(s:number)=>Number.isFinite(s)?Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0'):'0:00';
-type Props={song:Song;art:ReactNode;playing:boolean;position:number;duration:number;previous:boolean;next:boolean;onToggle:()=>void;onSkip:(delta:number)=>void;onSeek:(seconds:number)=>void;onClose:()=>void};
-export function NowPlaying({song,art,playing,position,duration,previous,next,onToggle,onSkip,onSeek,onClose}:Props){
+type Props={song:Song;art:ReactNode;playing:boolean;position:number;duration:number;previous:boolean;next:boolean;onToggle:()=>void;onSkip:(delta:number)=>void;onSeek:(seconds:number)=>void;onClose:()=>void;offsetSettings:ReactNode};
+export function NowPlaying({song,art,playing,position,duration,previous,next,onToggle,onSkip,onSeek,onClose,offsetSettings}:Props){
   const dialog=useRef<HTMLDialogElement>(null),activeRef=useRef<HTMLButtonElement>(null),closeRef=useRef<HTMLButtonElement>(null);
   const [data,setData]=useState<{id:string;lyrics?:Lyrics;error?:boolean}|null>(null);
   const [follow,setFollow]=useState(true);
@@ -37,6 +37,7 @@ export function NowPlaying({song,art,playing,position,duration,previous,next,onT
         <h1>{song.title}</h1><p>{song.artist}{song.album?' · '+song.album:''}</p>
         <div className="seek"><span>{time(position)}</span><input type="range" aria-label="Now playing position" min={0} max={duration||1} step={.1} value={Math.min(position,duration)} disabled={!duration} onChange={e=>seek(Number(e.target.value))}/><span>{time(duration)}</span></div>
         <div className="controls"><button disabled={!previous} onClick={()=>onSkip(-1)} aria-label="Previous track">⏮</button><button className="play" onClick={onToggle} aria-label={playing?'Pause':'Play'}>{playing?'Ⅱ':'▶'}</button><button disabled={!next} onClick={()=>onSkip(1)} aria-label="Next track">⏭</button></div>
+        {offsetSettings}
       </section>
       <section className="lyrics-panel" aria-label="Lyrics">
         <div className="lyrics-header"><h2>Lyrics</h2>{lyrics?.synced&&<label><input type="checkbox" checked={follow} onChange={e=>setFollow(e.target.checked)}/> Follow playback</label>}</div>
