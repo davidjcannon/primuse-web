@@ -148,7 +148,9 @@ def transaction(r, platform):
         inside = False
     require(not inside, "Backup root must be outside the music library.")
     require(r["revision"] != r["proposalRevision"], "No byte changes to save.")
-    stage = os.path.join(parent, ".primuse-" + tx + ".stage")
+    # Samba may mark dot-prefixed files hidden, and ReplaceFileW can
+    # carry that flag onto the real track. Use a non-audio, non-dot stage.
+    stage = os.path.join(parent, "primuse-" + tx + ".stage")
     displaced = os.path.join(parent, ".primuse-" + tx + ".pending")
     folder = os.path.join(backups, tx)
     lock = os.path.join(backups, ".primuse-windows-write.lock")
@@ -185,6 +187,7 @@ def transaction(r, platform):
                 "originalSHA256": r["revision"], "proposedSHA256": r["proposalRevision"],
                 "stage": os.path.basename(stage), "displaced": os.path.basename(displaced),
                 "mtimeNs": before.st_mtime_ns,
+                "originalAttributes": getattr(before, "st_file_attributes", 0),
             })
             phase = "stage-proposal"
             with open(r["proposal"], "rb") as proposal:
@@ -203,13 +206,18 @@ def transaction(r, platform):
             attempted = True
             phase = "ReplaceFileW"
             platform.exchange(target, stage, displaced)
-            phase = "verify-replacement"
-            require(digest(displaced) == r["revision"]
-                    and digest(target) == r["proposalRevision"]
-                    and platform.descriptor(target) == security
-                    and getattr(os.lstat(target), "st_file_attributes", 0) & ~0xA0 == attributes,
-                    "Post-save verification failed.")
+            phase = "verify-displaced-original"
+            require(digest(displaced) == r["revision"], "Displaced original hash differs.")
+            phase = "verify-saved-content"
+            require(digest(target) == r["proposalRevision"], "Saved file hash differs.")
+            phase = "verify-permissions"
+            require(platform.descriptor(target) == security, "Saved security descriptor differs.")
+            phase = "verify-attributes"
+            saved_attributes = getattr(os.lstat(target), "st_file_attributes", 0) & ~0xA0
+            require(saved_attributes == attributes,
+                    f"Saved file attributes differ: expected {attributes:#x}, observed {saved_attributes:#x}.")
             # Ensure a newer modification timestamp so a normal scan notices it.
+            phase = "verify-modification-time"
             require(os.stat(target).st_mtime_ns > before.st_mtime_ns,
                     "Saved modification time is not newer; review before rescanning.")
             phase = "write-commit-journal"
@@ -219,7 +227,7 @@ def transaction(r, platform):
         return {"saved": True, "transaction": tx, "revision": r["proposalRevision"]}
     except Exception as error:
         if attempted:
-            detail = getattr(error, "strerror", None) or type(error).__name__
+            detail = str(error) if isinstance(error, ValueError) else (getattr(error, "strerror", None) or type(error).__name__)
             return {"error": "Save outcome is uncertain. Preserve the backup, journal and adjacent files.",
                     "uncertain": True, "transaction": tx, "phase": phase,
                     "winerror": getattr(error, "winerror", None), "detail": str(detail)[:180]}
