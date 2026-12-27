@@ -18,6 +18,7 @@ test('Confirmed M4A save: session-bound one-use preview, durable exact backup, r
  const root=await mkdtemp(join(windows&&process.env.PRIMUSE_TEST_SMB_ROOT?process.env.PRIMUSE_TEST_SMB_ROOT:process.cwd(),'.primuse-write-test-')),music=join(root,'music'),backups=join(root,'backups'),path=join(music,'test.m4a');
  await mkdir(music);await mkdir(backups,{mode:0o700});await writeFile(path,fixture,{mode:0o640});
  const original=await readFile(path);
+ let preserveRoot=false;
  if(!windows)assert.equal(spawnSync(pythonCommand,[...pythonArgs,'-c','import os,sys;os.setxattr(sys.argv[1], "user.primuse-test", b"keep")',path]).status,0);
  let scans=0;let size=original.length;let admin=true;
  const upstream=createServer((req,res)=>{
@@ -28,7 +29,7 @@ test('Confirmed M4A save: session-bound one-use preview, durable exact backup, r
  const url=await listen(upstream),mapping={sourcePrefix:'/music',mountRoot:music,username:'owner'};
  const app=windows?createDesktopApp(url,undefined,mapping,backups):createApp({navidromeURL:url,secureCookie:false,pathMapping:mapping,tagPreview:true,tagBackupRoot:backups});
  const base=await listen(app);
- t.after(async()=>{for(const s of [app,upstream])await new Promise<void>(r=>s.close(()=>r()));await rm(root,{recursive:true,force:true});});
+ t.after(async()=>{for(const s of [app,upstream])await new Promise<void>(r=>s.close(()=>r()));if(preserveRoot){console.error('UNCERTAIN SMB TEST: preserved transaction evidence at '+root);return;}await rm(root,{recursive:true,force:true});});
  const login=async()=>{const r=await fetch(base+'/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:'owner',password:'test'})});return r.headers.get('set-cookie')!.split(';')[0];};
  const cookie=await login(),other=await login();
  const headers={Cookie:cookie,'Content-Type':'application/json'};
@@ -50,7 +51,7 @@ test('Confirmed M4A save: session-bound one-use preview, durable exact backup, r
  // Backup location must remain private; refusal leaves source unchanged.
  if(!windows){await chmod(backups,0o755);assert.equal((await apply(proposal.token)).status,409);assert.deepEqual(await readFile(path),original);
  await chmod(backups,0o700);result=await preview();proposal=await result.json();}
- result=await apply(proposal.token);assert.equal(result.status,200,await result.clone().text());
+ result=await apply(proposal.token);if(windows&&process.env.PRIMUSE_TEST_SMB_ROOT&&result.status!==200)preserveRoot=true;assert.equal(result.status,200,await result.clone().text());
  const saved=await result.json();assert.equal(saved.saved,true);assert.equal(saved.rescanRequested,true);assert.equal(scans,1);
  const current=await readFile(path);assert.notDeepEqual(current,original);assert.equal(hash(current),saved.revision);
  const folder=join(backups,saved.transaction);
