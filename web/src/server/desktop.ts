@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {createApp} from './http.ts';
+import {validateMapping,type PathMappingConfig} from './path-policy.ts';
 import {subsonicURL} from '../core/subsonic.ts';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {dirname,join} from 'node:path';
@@ -17,20 +18,41 @@ export function validateDesktopURL(input:unknown):string {
   subsonicURL(url.href,'ping',{username:'',password:''});
   return url.href.replace(/\/+$/,'');
 }
-export async function readDesktopURL(file:string):Promise<string|null>{
+type DesktopSettings={navidromeURL:string;pathMapping?:PathMappingConfig};
+function checkedMapping(value:unknown):PathMappingConfig{
+  if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Invalid music file mapping');
+  const data=value as Record<string,unknown>;
+  if(Object.keys(data).length!==3||typeof data.sourcePrefix!=='string'||typeof data.mountRoot!=='string'||typeof data.username!=='string')throw Error('Invalid music file mapping');
+  const policy=validateMapping({sourcePrefix:data.sourcePrefix,mountRoot:data.mountRoot,username:data.username});
+  return {sourcePrefix:'/'+policy.source.join('/'),mountRoot:policy.root,username:policy.username};
+}
+export async function readDesktopSettings(file:string):Promise<DesktopSettings|null>{
   let raw:string;
   try{raw=await readFile(file,'utf8');}catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return null;throw e;}
-  if(raw.length>4096)throw Error('Invalid desktop settings. Use Configure Primuse Web.');
+  if(raw.length>16384)throw Error('Invalid desktop settings. Use Configure Primuse Web.');
   const value=JSON.parse(raw);
-  return validateDesktopURL(value?.navidromeURL);
+  const settings:DesktopSettings={navidromeURL:validateDesktopURL(value?.navidromeURL)};
+  if(value?.pathMapping!==undefined)settings.pathMapping=checkedMapping(value.pathMapping);
+  return settings;
+}
+export async function readDesktopURL(file:string){return (await readDesktopSettings(file))?.navidromeURL??null;}
+async function saveSettings(file:string,settings:DesktopSettings){
+  await mkdir(dirname(file),{recursive:true});
+  await writeFile(file,JSON.stringify(settings,null,2)+'\n',{mode:0o600});
 }
 export async function saveDesktopURL(file:string,url:string){
   const navidromeURL=validateDesktopURL(url);
-  await mkdir(dirname(file),{recursive:true});
-  await writeFile(file,JSON.stringify({navidromeURL},null,2)+'\n',{mode:0o600});
+  // A server change invalidates the previous server-specific mapping.
+  const previous=await readDesktopSettings(file).catch(()=>null);
+  await saveSettings(file,{navidromeURL,...(previous?.navidromeURL===navidromeURL&&previous.pathMapping?{pathMapping:previous.pathMapping}:{})});
 }
-export function createDesktopApp(navidromeURL:string,frontendRoot=fileURLToPath(new URL('../../dist/',import.meta.url))){
-  return createApp({navidromeURL:validateDesktopURL(navidromeURL),frontendRoot,secureCookie:false,loopbackOnly:true});
+export async function saveDesktopMapping(file:string,mapping:PathMappingConfig|null){
+  const previous=await readDesktopSettings(file);
+  if(!previous)throw Error('First configure your Navidrome server using Configure Primuse Web.cmd.');
+  await saveSettings(file,{navidromeURL:previous.navidromeURL,...(mapping?{pathMapping:checkedMapping(mapping)}:{})});
+}
+export function createDesktopApp(navidromeURL:string,frontendRoot=fileURLToPath(new URL('../../dist/',import.meta.url)),pathMapping?:PathMappingConfig){
+  return createApp({navidromeURL:validateDesktopURL(navidromeURL),frontendRoot,secureCookie:false,loopbackOnly:true,pathMapping});
 }
 async function askURL(previous:string|null){
   const prompt=createInterface({input:process.stdin,output:process.stdout});
@@ -41,9 +63,26 @@ async function askURL(previous:string|null){
     return validateDesktopURL(answer.trim()||previous);
   }finally{prompt.close();}
 }
+async function configureMusic(file:string){
+  const settings=await readDesktopSettings(file);
+  if(!settings)throw Error('First configure your Navidrome server using Configure Primuse Web.cmd.');
+  const previous=settings.pathMapping;
+  const prompt=createInterface({input:process.stdin,output:process.stdout});
+  try{
+    console.log('Read-only music path mapping. Use the same library Navidrome indexes. No audio files will be edited.');
+    console.log('Access the share using your Windows user account first. Do not enter SMB passwords here.');
+    const prefix=await prompt.question('Navidrome real path prefix ['+(previous?.sourcePrefix??'/music')+'] (or type disable): ');
+    if(prefix.trim().toLowerCase()==='disable'){await saveDesktopMapping(file,null);console.log('Music file access disabled.');return;}
+    const root=await prompt.question('Music folder (absolute UNC or mapped drive folder)'+(previous?' ['+previous.mountRoot+']':'')+': ');
+    const user=await prompt.question('Allowed Navidrome administrator username'+(previous?' ['+previous.username+']':'')+': ');
+    await saveDesktopMapping(file,{sourcePrefix:prefix.trim()||previous?.sourcePrefix||'/music',mountRoot:root.trim()||previous?.mountRoot||'',username:user.trim()||previous?.username||''});
+    console.log('Read-only mapping saved. Restart Primuse Web and test a track in Now Playing > Metadata file mapping.');
+  }finally{prompt.close();}
+}
 async function main(){
   const config=join(process.env.LOCALAPPDATA||homedir(),'Primuse Web','settings.json');
   const configure=process.argv.includes('--configure');
+  if(process.argv.includes('--configure-music')){await configureMusic(config);return;}
   let url:string|null=null;
   try{url=await readDesktopURL(config);}catch{if(!configure)throw Error('Unable to read desktop settings. Run Configure Primuse Web.cmd.');}
   if(configure||!url){
@@ -54,7 +93,8 @@ async function main(){
   }
   const frontend=fileURLToPath(new URL('../../dist/',import.meta.url));
   await readFile(join(frontend,'index.html'));
-  const app=createDesktopApp(url,frontend);
+  const settings=await readDesktopSettings(config);
+  const app=createDesktopApp(url,frontend,settings?.pathMapping);
   app.requestTimeout=30_000;app.headersTimeout=10_000;
   app.on('error',(error:NodeJS.ErrnoException)=>{
     console.error(error.code==='EADDRINUSE'?'Port 8088 is in use. Close the existing Primuse Web instance or other app using that port.':'Unable to start the local Primuse Web server.');

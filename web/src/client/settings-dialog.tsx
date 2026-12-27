@@ -64,7 +64,8 @@ export function SettingsDialog({user,tv,preferences,scrobble,setScrobble,offsets
     <label className="settings-row"><div><strong>Scrobble listens</strong><small>Opt in for this sign-in only. Submissions go to Navidrome.</small></div><input type="checkbox" checked={scrobble} onChange={e=>setScrobble(e.target.checked)}/></label>
    </section>
    <section aria-labelledby="settings-library"><h2 id="settings-library">Library and integrations</h2>
-    <div className="settings-row"><div><strong>Music file access</strong><small>Optional file mapping for the files Navidrome indexes.</small></div><span>{status?status.metadataConfigured?'Preview configured':'Not configured':'Unknown'}</span></div>
+    <div className="settings-row"><div><strong>Music file access</strong><small>Optional read-only mapping for the files Navidrome indexes.</small></div><span>{status?status.metadataConfigured?'Preview configured':'Not configured':'Unknown'}</span></div>
+    {status?.deployment==='desktop'&&<p className="settings-note">Use Configure Music Files.cmd to set or disable the music path mapping, then restart Primuse Web. Test an individual track from Now Playing.</p>}
     <div className="settings-row"><div><strong>Motion artwork</strong><small>Enable per track in Now Playing when a bridge is configured.</small></div><span>{status?status.motionConfigured?'Bridge configured':'Not configured':'Unknown'}</span></div>
    </section>
   </div>
