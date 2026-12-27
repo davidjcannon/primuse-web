@@ -5,6 +5,7 @@ import {createServer} from 'node:http';
 import {createApp} from '../src/server/http.ts';
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 const songs=[{id:'s1',title:'First test track',artist:'Demo artist',album:'Test album',duration:20},{id:'s2',title:'Second test track',artist:'Demo artist',album:'Test album',duration:20}];
 const album={id:'a1',name:'Test album',artist:'Demo artist',year:2026,song:songs};
 function wave(){
@@ -112,6 +113,18 @@ try{
   await page.getByRole('button',{name:'Add song',exact:true}).click();
   await page.getByRole('dialog',{name:'Add to playlist'}).waitFor({state:'hidden'});
   await page.getByRole('button',{name:/Playlists/}).click();
+  await page.getByText('Smart playlist builder',{exact:true}).click();
+  assert.equal(await page.getByRole('button',{name:'Download .nsp'}).isDisabled(),true);
+  await page.getByLabel('Smart playlist name').fill('Custom mix');
+  await page.getByLabel('Value 1').fill('Metal');
+  await page.getByRole('button',{name:'Add rule'}).click();
+  await page.getByLabel('Field 2').selectOption('loved');
+  const downloadPromise=page.waitForEvent('download');
+  await page.getByRole('button',{name:'Download .nsp'}).click();
+  const download=await downloadPromise;
+  assert.equal(download.suggestedFilename(),'Custom mix.nsp');
+  assert.deepEqual(JSON.parse(await readFile(await download.path(),'utf8')),{name:'Custom mix',all:[{contains:{genre:'Metal'}},{is:{loved:true}}],sort:'title',order:'asc',limit:100});
+  await page.getByText('Smart playlist builder',{exact:true}).click();
   await page.getByLabel('Group name').fill('My group');
   await page.getByRole('button',{name:'Create group',exact:true}).click();
   await page.getByLabel('Group for Demo playlist').selectOption({label:'My group'});
@@ -139,7 +152,7 @@ try{
   await page.getByRole('button',{name:'Sign out'}).click();
   await page.getByRole('button',{name:'Sign in'}).waitFor();
   assert.deepEqual(errors,[]);
-  console.log('Browser smoke: login, album, audio playback, Now Playing lyrics and seek, motion opt-in and fallback, playback offsets, next, queue, search, favorites, playlist addition and rename, group persistence and removal, mobile width, logout passed');
+  console.log('Browser smoke: login, album, audio playback, Now Playing lyrics and seek, motion opt-in and fallback, playback offsets, next, queue, search, favorites, playlist addition and rename, group persistence and removal, smart playlist export, mobile width, logout passed');
 }finally{
   await browser?.close();
   if(app)await new Promise(r=>app.close(r));
