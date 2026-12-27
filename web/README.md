@@ -270,3 +270,8 @@ build, all 42 Node tests (including the four Python transaction subtests), and
 Chromium confirmed-save smoke passed on Linux with Mutagen 1.47.0. The native
 Windows replacement and physical share tests remain unverified. The full
 upstream Swift architecture gate was not available in this web-only workspace.
+
+
+### Windows SMB diagnostic test update
+
+The confirmed-save SMB integration test preserves its uniquely created test directory if a Windows save reports an uncertain outcome. It prints the preserved directory path and does not recursively delete transaction evidence. On success, it removes only its own uniquely created subdirectory; pre-existing test folders are not modified. The Windows writer reports the transaction phase and Windows error code where available, distinguishing pre-replacement refusal from an uncertain ReplaceFileW/post-replacement outcome. Do not retry an uncertain transaction until its backup and adjacent files have been inspected.
