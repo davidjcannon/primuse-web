@@ -39,6 +39,9 @@ test('authenticated API, strict routing, pagination, streaming and logout',async
         assert.equal(params.get('songOffset'),'3');
         assert.equal(params.get('query'),'A & B');
         return json({status:'ok',searchResult3:{song:{id:'track1',title:'Test track',path:'/private/path',duration:42}}});
+      case '/music/rest/getLyricsBySongId.view':
+        assert.equal(params.get('id'),'track1');
+        return json({status:'ok',lyricsList:{structuredLyrics:[{synced:true,line:[{start:1500,value:'Synthetic test phrase'}]}]}});
       case '/music/rest/getAlbumList2.view': return json({status:'ok',albumList2:{album:[{id:'album1',name:'Test album'}]}});
       case '/music/rest/getAlbum.view': return json({status:'ok',album:{id:'album1',name:'Test album',song:[{id:'track1',title:'Test track'}]}});
       case '/music/rest/stream.view':
@@ -56,6 +59,7 @@ test('authenticated API, strict routing, pagination, streaming and logout',async
   t.after(async()=>{await close(app);await close(mock);});
   const request=(path:string,options:RequestInit={})=>fetch(base+path,options);
   assert.equal((await request('/api/search')).status,401);
+  assert.equal((await request('/api/lyrics?id=track1')).status,401);
   assert.equal((await request('/api/login',{method:'POST',headers:{'Content-Type':'application/json',Origin:'https://different.invalid'},body:'{}'})).status,403);
   assert.equal((await request('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:'demo',password:'wrong'})})).status,401);
   const login=await request('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:'demo',password:'secret',server:'https://not-allowed.invalid'})});
@@ -66,6 +70,8 @@ test('authenticated API, strict routing, pagination, streaming and logout',async
   const result=await (await request('/api/search?q=A+%26+B&offset=3&limit=2',authed)).json();
   assert.equal(result.songs[0].id,'track1'); assert.equal(result.songs[0].path,undefined);
   assert.equal(result.hasMore,false);
+  assert.deepEqual((await (await request('/api/lyrics?id=track1',authed)).json()).lines,[{start:1.5,text:'Synthetic test phrase'}]);
+  assert.equal((await request('/api/lyrics',authed)).status,400);
   assert.equal((await request('/api/search?limit=101',authed)).status,400);
   assert.equal((await request('/api/stream?id=track1',{headers:{Cookie:cookie,Range:'bytes=0-3,7-9'}})).status,400);
   const stream=await request('/api/stream?id=track1',{headers:{Cookie:cookie,Range:'bytes=0-3'}});

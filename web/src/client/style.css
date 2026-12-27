@@ -12,3 +12,24 @@
 .group-playlist .playlist-item{flex:1;min-width:180px}
 .group-playlist label{display:flex;align-items:center;gap:.4rem;font-size:.8rem}
 .group-playlist select{max-width:180px}
+
+button.now{background:transparent;text-align:left;padding:4px;min-width:0}
+button.now>div{min-width:0}
+.now-playing-screen{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;color:inherit;padding:clamp(16px,3vw,48px);background:radial-gradient(ellipse at 10% 80%,#304944,#141d23 70%);overflow:auto}
+.now-playing-screen[open]{display:flex;flex-direction:column;gap:24px}
+.now-playing-screen>header{display:flex;justify-content:space-between;align-items:center;flex:none;color:var(--muted)}
+.now-playing-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:clamp(24px,6vw,100px);max-width:1400px;width:100%;margin:auto;flex:1;min-height:0}
+.now-playing-info{align-self:center;min-width:0;display:grid;gap:12px}
+.now-playing-art{width:min(100%,49vh,440px);margin:auto}
+.now-playing-art .cover{border-radius:18px;font-size:4rem}
+.now-playing-info h1{font-size:clamp(1.5rem,3vw,2.7rem);line-height:1.15;margin:0;overflow-wrap:anywhere}
+.now-playing-info p{margin:0;overflow-wrap:anywhere}
+.now-playing-info .controls .play{width:56px;height:56px;font-size:1.25rem}
+.lyrics-panel{min-height:0;display:flex;flex-direction:column;gap:12px}
+.lyrics-header{display:flex;gap:12px;justify-content:space-between;align-items:center;flex-wrap:wrap}
+.lyrics-header h2{margin:0;font-size:1rem}
+.lyrics-header label{color:var(--muted);font-size:.85rem;display:flex;align-items:center;gap:6px}
+.lyrics-scroll{min-height:0;overflow:auto;overscroll-behavior:contain;padding:12px 4px 25vh;scrollbar-width:thin}
+.lyric-line,.plain-lyric{display:block;width:100%;text-align:left;font-size:clamp(1.2rem,2.5vw,2.1rem);font-weight:650;line-height:1.3;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px 8px;margin:0;background:transparent;color:var(--muted)}
+.lyric-line.current{color:var(--accent);background:#334c423b}
+@media(max-width:800px){.now-playing-layout{grid-template-columns:minmax(0,1fr);gap:20px;grid-template-rows:auto minmax(220px,1fr)}.now-playing-art{width:min(55vw,26vh,260px)}.now-playing-info{gap:8px}.now-playing-screen[open]{gap:12px}.lyrics-scroll{max-height:40vh;padding-bottom:15vh}.now-playing-info .controls .play{width:42px;height:42px}}

@@ -23,7 +23,7 @@ const mock=createServer((req,res)=>{
     if(u.searchParams.has('name'))playlist.name=u.searchParams.get('name');
     if(u.searchParams.has('songIdToAdd')){playlist.entry.push(songs.find(s=>s.id===u.searchParams.get('songIdToAdd')));playlist.songCount=playlist.entry.length;}
   }
-  const data=u.pathname.endsWith('/getSong.view')?{song:songs.find(s=>s.id===u.searchParams.get('id'))}:u.pathname.endsWith('/getStarred2.view')?{starred2:{song:favorite?[songs[0]]:[]}}:u.pathname.endsWith('/getPlaylists.view')?{playlists:{playlist:[playlist]}}:u.pathname.endsWith('/getPlaylist.view')?{playlist}:u.pathname.endsWith('getAlbumList2.view')?{albumList2:{album:[album]}}:u.pathname.endsWith('getAlbum.view')?{album}:u.pathname.endsWith('search3.view')?{searchResult3:{song:songs}}:{};
+  const data=u.pathname.endsWith('/getLyricsBySongId.view')?{lyricsList:{structuredLyrics:u.searchParams.get('id')==='s1'?[{synced:true,line:[{start:0,value:'Synthetic line one'},{start:5000,value:'Synthetic line two'}]}]:[]}}:u.pathname.endsWith('/getSong.view')?{song:songs.find(s=>s.id===u.searchParams.get('id'))}:u.pathname.endsWith('/getStarred2.view')?{starred2:{song:favorite?[songs[0]]:[]}}:u.pathname.endsWith('/getPlaylists.view')?{playlists:{playlist:[playlist]}}:u.pathname.endsWith('/getPlaylist.view')?{playlist}:u.pathname.endsWith('getAlbumList2.view')?{albumList2:{album:[album]}}:u.pathname.endsWith('getAlbum.view')?{album}:u.pathname.endsWith('search3.view')?{searchResult3:{song:songs}}:{};
   res.setHeader('Content-Type','application/json');res.end(JSON.stringify({'subsonic-response':{status:'ok',...data}}));
 });
 const listen=async s=>{await new Promise(r=>s.listen(0,'127.0.0.1',r));return 'http://127.0.0.1:'+s.address().port;};
@@ -39,7 +39,16 @@ try{
   await page.getByRole('button',{name:/Test album/}).click();
   await page.getByRole('button',{name:'Play First test track'}).click();
   await page.getByRole('button',{name:'Pause',exact:true}).waitFor();
-  await page.getByRole('button',{name:'Next track'}).click();
+  await page.getByRole('button',{name:'Open now playing'}).click();
+  const screen=page.getByRole('dialog',{name:'Now playing'});
+  await screen.getByRole('button',{name:'Synthetic line one'}).waitFor();
+  await screen.getByRole('button',{name:'Synthetic line two'}).click();
+  await page.waitForFunction(()=>document.querySelector('audio').currentTime>=5);
+  await screen.locator('button[aria-current=true]').filter({hasText:'Synthetic line two'}).waitFor();
+  await screen.getByRole('button',{name:'Next track'}).click();
+  await screen.getByText('No lyrics available for this track.').waitFor();
+  await screen.getByRole('button',{name:'Close now playing'}).click();
+  await page.getByRole('button',{name:'Pause',exact:true}).waitFor();
   await page.locator('.now strong').filter({hasText:'Second test track'}).waitFor();
   await page.getByRole('button',{name:'Queue',exact:true}).click();
   await page.getByRole('heading',{name:'Queue'}).waitFor();
@@ -82,7 +91,7 @@ try{
   await page.getByRole('button',{name:'Sign out'}).click();
   await page.getByRole('button',{name:'Sign in'}).waitFor();
   assert.deepEqual(errors,[]);
-  console.log('Browser smoke: login, album, audio playback, next, queue, search, favorites, playlist addition and rename, group persistence and removal, mobile width, logout passed');
+  console.log('Browser smoke: login, album, audio playback, Now Playing lyrics and seek, next, queue, search, favorites, playlist addition and rename, group persistence and removal, mobile width, logout passed');
 }finally{
   await browser?.close();
   if(app)await new Promise(r=>app.close(r));

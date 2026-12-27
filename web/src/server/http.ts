@@ -8,6 +8,7 @@ import { albumResult, albumDetail, searchResult } from './catalog.ts';
 import { LibraryError, playlists, playlistDetail, favoriteList, setFavorite, createPlaylist, renamePlaylist, addToPlaylist } from './library.ts';
 import { ScrobbleLedger } from './scrobbles.ts';
 import { serveFrontend } from './static.ts';
+import { readLyrics } from '../core/lyrics.ts';
 import { searchParameters } from '../core/subsonic.ts';
 
 class HttpError extends Error { readonly status: number; constructor(status: number, message: string) { super(message); this.status = status; } }
@@ -100,6 +101,7 @@ export function createApp(options: {navidromeURL: string; secureCookie?: boolean
         case '/api/playlists': {const {offset,limit}=page(url.searchParams);return send(res,200,await playlists(upstream,auth,offset,limit));}
         case '/api/playlist':return send(res,200,await playlistDetail(upstream,auth,idParam(url.searchParams)));
         case '/api/favorites': {const {offset,limit}=page(url.searchParams);return send(res,200,await favoriteList(upstream,auth,offset,limit));}
+        case '/api/lyrics': return send(res,200,readLyrics(await upstream.json('getLyricsBySongId',auth,{id:idParam(url.searchParams)})));
         case '/api/session': return send(res,200,{username:auth.username});
         case '/api/search': {
           const {offset,limit}=page(url.searchParams), q=url.searchParams.get('q') ?? '';
