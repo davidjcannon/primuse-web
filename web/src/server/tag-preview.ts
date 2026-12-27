@@ -71,7 +71,8 @@ function writeHelper(input:Record<string,unknown>):Promise<{saved:true;transacti
    const uncertain=()=>new LibraryError(409,'Save outcome uncertain. Review backup transaction '+input.transaction+' before retrying.');
    try{
     const data=JSON.parse(stdout);
-    if(error||data.uncertain)return reject(uncertain());
+    if(data?.uncertain){const phase=typeof data.phase==='string'?data.phase:'unknown phase';const code=Number.isInteger(data.winerror)?' (Windows error '+data.winerror+')':'';return reject(new LibraryError(409,'Save outcome uncertain during '+phase+code+'. Preserve the transaction backup and files; do not retry yet. '+(typeof data.detail==='string'?data.detail:'')));}
+    if(error)return reject(new LibraryError(409,'Windows metadata helper failed before a confirmed save.'));
     if(data.saved===true&&data.transaction===input.transaction&&data.revision===input.proposalRevision)return resolve(data);
     if(typeof data.error==='string'&&data.error.length<256)return reject(new LibraryError(409,data.error+' Transaction: '+input.transaction));
     reject(uncertain());
