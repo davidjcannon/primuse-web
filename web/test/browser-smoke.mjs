@@ -5,7 +5,9 @@ import {createServer} from 'node:http';
 import {createApp} from '../src/server/http.ts';
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
+import {readFile,mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 const songs=[{id:'s1',title:'First test track',artist:'Demo artist',album:'Test album',duration:20},{id:'s2',title:'Second test track',artist:'Demo artist',album:'Test album',duration:20}];
 const album={id:'a1',name:'Test album',artist:'Demo artist',year:2026,song:songs};
 function wave(){
@@ -13,6 +15,8 @@ function wave(){
   data.write('RIFF');data.writeUInt32LE(data.length-8,4);data.write('WAVEfmt ',8);data.writeUInt32LE(16,16);data.writeUInt16LE(1,20);data.writeUInt16LE(1,22);data.writeUInt32LE(8000,24);data.writeUInt32LE(16000,28);data.writeUInt16LE(2,32);data.writeUInt16LE(16,34);data.write('data',36);data.writeUInt32LE(data.length-44,40);return data;
 }
 const wav=wave();
+const mappingFixture=Buffer.from('Synthetic metadata mapping fixture');
+songs[0].path='/music/first.m4a';songs[0].size=mappingFixture.length;
 let favorite=false;const playlist={id:"p1",name:"Demo playlist",owner:"demo",songCount:0,entry:[]};
 const mock=createServer((req,res)=>{
   const u=new URL(req.url,'http://mock.invalid');
@@ -24,7 +28,7 @@ const mock=createServer((req,res)=>{
     if(u.searchParams.has('name'))playlist.name=u.searchParams.get('name');
     if(u.searchParams.has('songIdToAdd')){playlist.entry.push(songs.find(s=>s.id===u.searchParams.get('songIdToAdd')));playlist.songCount=playlist.entry.length;}
   }
-  const data=u.pathname.endsWith('/getLyricsBySongId.view')?{lyricsList:{structuredLyrics:u.searchParams.get('id')==='s1'?[{synced:true,line:[{start:0,value:'Synthetic line one'},{start:5000,value:'Synthetic line two'}]}]:[]}}:u.pathname.endsWith('/getSong.view')?{song:songs.find(s=>s.id===u.searchParams.get('id'))}:u.pathname.endsWith('/getStarred2.view')?{starred2:{song:favorite?[songs[0]]:[]}}:u.pathname.endsWith('/getPlaylists.view')?{playlists:{playlist:[playlist]}}:u.pathname.endsWith('/getPlaylist.view')?{playlist}:u.pathname.endsWith('getAlbumList2.view')?{albumList2:{album:[album]}}:u.pathname.endsWith('getAlbum.view')?{album}:u.pathname.endsWith('search3.view')?{searchResult3:{song:songs}}:{};
+  const data=u.pathname.endsWith('/getUser.view')?{user:{username:'demo',adminRole:true}}:u.pathname.endsWith('/getLyricsBySongId.view')?{lyricsList:{structuredLyrics:u.searchParams.get('id')==='s1'?[{synced:true,line:[{start:0,value:'Synthetic line one'},{start:5000,value:'Synthetic line two'}]}]:[]}}:u.pathname.endsWith('/getSong.view')?{song:songs.find(s=>s.id===u.searchParams.get('id'))}:u.pathname.endsWith('/getStarred2.view')?{starred2:{song:favorite?[songs[0]]:[]}}:u.pathname.endsWith('/getPlaylists.view')?{playlists:{playlist:[playlist]}}:u.pathname.endsWith('/getPlaylist.view')?{playlist}:u.pathname.endsWith('getAlbumList2.view')?{albumList2:{album:[album]}}:u.pathname.endsWith('getAlbum.view')?{album}:u.pathname.endsWith('search3.view')?{searchResult3:{song:songs}}:{};
   res.setHeader('Content-Type','application/json');res.end(JSON.stringify({'subsonic-response':{status:'ok',...data}}));
 });
 const listen=async s=>{await new Promise(r=>s.listen(0,'127.0.0.1',r));return 'http://127.0.0.1:'+s.address().port;};
@@ -36,10 +40,12 @@ const bridge=createServer((req,res)=>{
   artworkRequests++;
   res.end(JSON.stringify({candidates:artworkAvailable?[{url:bridgeOrigin+'/video/test.'+'a'.repeat(64)+'.mp4'}]:[]}));
 });
-let app,browser;
+let app,browser,mappingRoot;
 try{
+  mappingRoot=await mkdtemp(join(tmpdir(),'primuse-web-mapping-smoke-'));
+  await writeFile(join(mappingRoot,'first.m4a'),mappingFixture);
   bridgeOrigin=await listen(bridge);
-  app=createApp({navidromeURL:await listen(mock),canvasBridgeURL:bridgeOrigin+'/api/canvas',secureCookie:false,frontendRoot:fileURLToPath(new URL('../dist/',import.meta.url))});
+  app=createApp({navidromeURL:await listen(mock),canvasBridgeURL:bridgeOrigin+'/api/canvas',pathMapping:{sourcePrefix:'/music',mountRoot:mappingRoot,username:'demo'},secureCookie:false,frontendRoot:fileURLToPath(new URL('../dist/',import.meta.url))});
   const base=await listen(app);
   browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{}),args:['--no-sandbox']});
   const page=await browser.newPage({viewport:{width:1440,height:900}});
@@ -52,6 +58,12 @@ try{
   await page.getByRole('button',{name:'Open now playing'}).click();
   const screen=page.getByRole('dialog',{name:'Now playing'});
   await screen.getByRole('button',{name:'Synthetic line one'}).waitFor();
+  await screen.getByText('Metadata file mapping',{exact:true}).click();
+  await screen.getByRole('button',{name:'Check file mapping'}).click();
+  await screen.getByText('Path and file size match.').waitFor();
+  assert.equal(await screen.getByText('/music/first.m4a',{exact:true}).count(),1);
+  assert.deepEqual(await readFile(join(mappingRoot,'first.m4a')),mappingFixture);
+  await screen.getByText('Metadata file mapping',{exact:true}).click();
   await screen.getByLabel('Motion artwork',{exact:true}).waitFor();
   assert.equal(artworkRequests,0);
   await screen.getByLabel('Motion artwork',{exact:true}).check();
@@ -152,10 +164,11 @@ try{
   await page.getByRole('button',{name:'Sign out'}).click();
   await page.getByRole('button',{name:'Sign in'}).waitFor();
   assert.deepEqual(errors,[]);
-  console.log('Browser smoke: login, album, audio playback, Now Playing lyrics and seek, motion opt-in and fallback, playback offsets, next, queue, search, favorites, playlist addition and rename, group persistence and removal, smart playlist export, mobile width, logout passed');
+  console.log('Browser smoke: login, album, audio playback, Now Playing lyrics and seek, motion opt-in and fallback, playback offsets, next, queue, search, favorites, playlist addition and rename, group persistence and removal, smart playlist export, read-only path mapping, mobile width, logout passed');
 }finally{
   await browser?.close();
   if(app)await new Promise(r=>app.close(r));
   await new Promise(r=>mock.close(r));
   await new Promise(r=>bridge.close(r));
+  if(mappingRoot)await rm(mappingRoot,{recursive:true,force:true});
 }

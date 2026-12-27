@@ -44,6 +44,11 @@ button.now>div{min-width:0}
 .offset-settings p{font-size:.78rem;color:var(--muted);margin:6px 0}
 .offset-enabled{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:.85rem}
 .offset-inputs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.offset-inputs label{display:grid;gap:4px;font-size:.8rem}.offset-inputs input{width:100%;padding:8px}.offset-actions{display:flex;gap:8px}
+.metadata-preview{width:100%;max-width:500px;margin:6px auto 0;padding:10px;border:1px solid var(--border);border-radius:10px}
+.metadata-preview summary{cursor:pointer;font-size:.9rem;font-weight:650}
+.metadata-preview p,.metadata-preview dl{font-size:.8rem;line-height:1.4;margin:8px 0}
+.metadata-preview dt{color:var(--muted);font-size:.75rem}
+.metadata-preview dd{margin:0 0 8px;overflow-wrap:anywhere;user-select:text}
 
 .smart-editor{margin:16px 0;padding:16px;border:1px solid var(--line,#38404b);border-radius:12px}
 .smart-editor summary{cursor:pointer;font-weight:600}

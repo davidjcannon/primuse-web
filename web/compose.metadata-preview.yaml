@@ -1,0 +1,14 @@
+# Optional read-only mapping preview. No tag edits are enabled.
+services:
+  primuse-web:
+    environment:
+      METADATA_SOURCE_PREFIX: "${METADATA_SOURCE_PREFIX:?Set Navidrome real-path prefix}"
+      METADATA_MOUNT_ROOT: "/metadata-music"
+      METADATA_NAVIDROME_USER: "${METADATA_NAVIDROME_USER:?Set allowed Navidrome administrator}"
+    volumes:
+      - type: bind
+        source: "${METADATA_MUSIC_HOST_PATH:?Set host music library}"
+        target: /metadata-music
+        read_only: true
+        bind:
+          create_host_path: false

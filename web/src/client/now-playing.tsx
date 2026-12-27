@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {activeLyric,type Lyrics} from '../core/lyrics.ts';
+import {MetadataPreview} from './metadata-preview.tsx';
 import {MotionArt} from './motion-art.tsx';
 import {request} from './api.ts';
 import type {Song} from './queue.ts';
@@ -38,6 +39,7 @@ export function NowPlaying({song,art,playing,position,duration,previous,next,onT
         <div className="seek"><span>{time(position)}</span><input type="range" aria-label="Now playing position" min={0} max={duration||1} step={.1} value={Math.min(position,duration)} disabled={!duration} onChange={e=>seek(Number(e.target.value))}/><span>{time(duration)}</span></div>
         <div className="controls"><button disabled={!previous} onClick={()=>onSkip(-1)} aria-label="Previous track">⏮</button><button className="play" onClick={onToggle} aria-label={playing?'Pause':'Play'}>{playing?'Ⅱ':'▶'}</button><button disabled={!next} onClick={()=>onSkip(1)} aria-label="Next track">⏭</button></div>
         {offsetSettings}
+        <MetadataPreview id={song.id}/>
       </section>
       <section className="lyrics-panel" aria-label="Lyrics">
         <div className="lyrics-header"><h2>Lyrics</h2>{lyrics?.synced&&<label><input type="checkbox" checked={follow} onChange={e=>setFollow(e.target.checked)}/> Follow playback</label>}</div>

@@ -8,6 +8,7 @@ import { albumResult, albumDetail, searchResult } from './catalog.ts';
 import { LibraryError, playlists, playlistDetail, favoriteList, setFavorite, createPlaylist, renamePlaylist, addToPlaylist } from './library.ts';
 import { ScrobbleLedger } from './scrobbles.ts';
 import { serveFrontend } from './static.ts';
+import { PathMapping, type PathMappingConfig } from './path-mapping.ts';
 import { MotionBridge } from './motion.ts';
 import { readLyrics } from '../core/lyrics.ts';
 import { searchParameters } from '../core/subsonic.ts';
@@ -47,11 +48,12 @@ function safeOrigin(req: IncomingMessage) {
   }
 }
 
-export function createApp(options: {navidromeURL: string; secureCookie?: boolean; frontendRoot?: string; canvasBridgeURL?: string}) {
+export function createApp(options: {navidromeURL: string; secureCookie?: boolean; frontendRoot?: string; canvasBridgeURL?: string; pathMapping?: PathMappingConfig}) {
   const upstream = new Navidrome(options.navidromeURL);
   const sessions = new Sessions();
   const motion=options.canvasBridgeURL?new MotionBridge(options.canvasBridgeURL):null;
   const scrobbles = new ScrobbleLedger();
+  const pathMapping=options.pathMapping?new PathMapping(options.pathMapping):null;
   // Global bounded login protection, not based on untrusted forwarding headers.
   let loginWindow = Date.now(), loginAttempts = 0;
   const secure = options.secureCookie ?? true;
@@ -103,6 +105,11 @@ export function createApp(options: {navidromeURL: string; secureCookie?: boolean
         case '/api/playlists': {const {offset,limit}=page(url.searchParams);return send(res,200,await playlists(upstream,auth,offset,limit));}
         case '/api/playlist':return send(res,200,await playlistDetail(upstream,auth,idParam(url.searchParams)));
         case '/api/favorites': {const {offset,limit}=page(url.searchParams);return send(res,200,await favoriteList(upstream,auth,offset,limit));}
+        case '/api/metadata/status':return send(res,200,{available:pathMapping?.available(auth)??false,readOnly:true});
+        case '/api/metadata/preview': {
+          if(!pathMapping)throw new HttpError(404,'Metadata preview is disabled');
+          return send(res,200,await pathMapping.preview(upstream,auth,idParam(url.searchParams)));
+        }
         case '/api/motion/status':return send(res,200,{available:motion!==null});
         case '/api/motion': {
           if(!motion)throw new HttpError(404,'Motion artwork is disabled');
