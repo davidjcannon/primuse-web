@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { Navidrome, UpstreamError } from './navidrome.ts';
+import { Sessions, sessionCookie, sessionId } from './sessions.ts';
+import { albumResult, albumDetail, searchResult } from './catalog.ts';
+import { searchParameters } from '../core/subsonic.ts';
+
+class HttpError extends Error { readonly status: number; constructor(status: number, message: string) { super(message); this.status = status; } }
+function send(res: ServerResponse, status: number, data: unknown) {
+  res.writeHead(status, {'Content-Type':'application/json; charset=utf-8'});
+  res.end(JSON.stringify(data));
+}
+async function readJSON(req: IncomingMessage) {
+  if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') throw new HttpError(415,'JSON required');
+  let bytes = 0; const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    bytes += chunk.length;
+    if (bytes > 8192) throw new HttpError(413,'Request too large');
+    chunks.push(chunk);
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+  catch { throw new HttpError(400,'Invalid JSON'); }
+}
+function page(query: URLSearchParams) {
+  const offset = Number(query.get('offset') ?? 0), limit = Number(query.get('limit') ?? 50);
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > 10_000_000 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new HttpError(400,'Invalid page');
+  return {offset, limit};
+}
+function idParam(query: URLSearchParams): string {
+  const id = query.get('id');
+  if (!id || id.length > 512 || /[\x00-\x1f]/.test(id)) throw new HttpError(400,'Invalid ID');
+  return id;
+}
+function safeOrigin(req: IncomingMessage) {
+  if (req.headers['sec-fetch-site'] === 'cross-site') throw new HttpError(403,'Cross-site request denied');
+  if (req.headers.origin) {
+    let origin: URL;
+    try { origin = new URL(req.headers.origin); } catch { throw new HttpError(403,'Invalid origin'); }
+    if (origin.host !== req.headers.host || !['http:','https:'].includes(origin.protocol)) throw new HttpError(403,'Cross-site request denied');
+  }
+}
+
+export function createApp(options: {navidromeURL: string; secureCookie?: boolean}) {
+  const upstream = new Navidrome(options.navidromeURL);
+  const sessions = new Sessions();
+  // Global bounded login protection, not based on untrusted forwarding headers.
+  let loginWindow = Date.now(), loginAttempts = 0;
+  const secure = options.secureCookie ?? true;
+  return createServer(async (req,res)=>{
+    res.setHeader('Cache-Control','no-store');
+    res.setHeader('X-Content-Type-Options','nosniff');
+    res.setHeader('Referrer-Policy','no-referrer');
+    try {
+      const url = new URL(req.url ?? '/', 'http://app.invalid');
+      safeOrigin(req);
+      const currentId = sessionId(req.headers.cookie);
+      if (url.pathname === '/api/health' && req.method === 'GET') return send(res,200,{ok:true});
+      if (url.pathname === '/api/login' && req.method === 'POST') {
+        if (Date.now()-loginWindow >= 60_000) { loginWindow=Date.now(); loginAttempts=0; }
+        if (++loginAttempts > 30) throw new HttpError(429,'Too many login attempts; try again in a minute');
+        const data = await readJSON(req);
+        if (typeof data?.username !== 'string' || !data.username || data.username.length > 256 || typeof data.password !== 'string' || !data.password || data.password.length > 1024) throw new HttpError(400,'Username and password required');
+        const auth = {username:data.username,password:data.password};
+        await upstream.json('ping',auth);
+        sessions.revoke(currentId);
+        let id: string;
+        try { id=sessions.create(auth); } catch { throw new HttpError(503,'Too many active sessions'); }
+        res.setHeader('Set-Cookie',sessionCookie(id,secure));
+        return send(res,200,{username:auth.username});
+      }
+      if (url.pathname === '/api/logout' && req.method === 'POST') {
+        sessions.revoke(currentId);
+        res.setHeader('Set-Cookie',sessionCookie('',secure,true));
+        return send(res,200,{ok:true});
+      }
+      const auth = sessions.get(currentId);
+      if (!auth) throw new HttpError(401,'Sign in required');
+      if (req.method !== 'GET') throw new HttpError(405,'Method not allowed');
+      switch (url.pathname) {
+        case '/api/session': return send(res,200,{username:auth.username});
+        case '/api/search': {
+          const {offset,limit}=page(url.searchParams), q=url.searchParams.get('q') ?? '';
+          if (q.length > 512) throw new HttpError(400,'Search query too long');
+          return send(res,200,searchResult(await upstream.json('search3',auth,searchParameters(q,offset,limit)),limit));
+        }
+        case '/api/albums': {
+          const {offset,limit}=page(url.searchParams);
+          return send(res,200,albumResult(await upstream.json('getAlbumList2',auth,{type:'newest',size:String(limit),offset:String(offset)}),limit));
+        }
+        case '/api/album': return send(res,200,albumDetail(await upstream.json('getAlbum',auth,{id:idParam(url.searchParams)})));
+        case '/api/stream':
+        case '/api/cover': {
+          const stream = url.pathname === '/api/stream';
+          const id = idParam(url.searchParams);
+          const headers: Record<string,string> = {'Accept-Encoding':'identity'};
+          if (stream && req.headers.range) {
+            if (!/^bytes=(?:\d+-\d*|-\d+)$/.test(req.headers.range)) throw new HttpError(400,'Invalid Range');
+            headers.Range=req.headers.range;
+          }
+          const controller = new AbortController();
+          const stop=()=>controller.abort();
+          res.once('close',stop);
+          const timer=setTimeout(stop,15_000);
+          let response: Response;
+          try { response=await upstream.request(stream?'stream':'getCoverArt',auth,stream?{id,format:'raw'}:{id,size:'600'},headers,controller.signal); }
+          finally { clearTimeout(timer); }
+          try {
+            if (![200,206,416].includes(response.status) || !response.body) throw new HttpError(502,'Media unavailable');
+            if (response.status===416) {
+              const range=response.headers.get('content-range');
+              if (range) res.setHeader('Content-Range',range);
+              res.writeHead(416); res.end(); return;
+            }
+            const contentType=response.headers.get('content-type')?.split(';')[0].toLowerCase() ?? '';
+            const allowed=stream ? /^(audio\/[a-z0-9.+-]+|application\/octet-stream)$/.test(contentType) : /^image\/(jpeg|png|webp|gif|avif)$/.test(contentType);
+            if (!allowed || response.headers.get('content-encoding') && response.headers.get('content-encoding') !== 'identity') throw new HttpError(502,'Unsupported media response');
+            res.setHeader('Content-Type',contentType);
+            for (const header of ['content-length','content-range','accept-ranges']) {
+              const value=response.headers.get(header); if (value) res.setHeader(header,value);
+            }
+            res.writeHead(response.status);
+            await pipeline(Readable.fromWeb(response.body as never),res);
+          } finally {
+            controller.abort(); res.off('close',stop);
+          }
+          return;
+        }
+        default: throw new HttpError(404,'Not found');
+      }
+    } catch(error) {
+      if (res.headersSent || res.destroyed) { res.destroy(); return; }
+      if (error instanceof HttpError) send(res,error.status,{error:error.message});
+      else if (error instanceof UpstreamError) send(res,error.status,{error:error.status===401?'Music server rejected credentials':'Music server request failed'});
+      else send(res,500,{error:'Internal server error'});
+    }
+  });
+}

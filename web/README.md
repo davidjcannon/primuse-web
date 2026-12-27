@@ -26,4 +26,15 @@ Independent AGPL-3.0-only web port built from the Primuse fork. Upstream native 
 - `PrimuseKit/Sources/PrimuseKit/Lyrics/OpenSubsonicLyrics.swift`: future lyrics reference.
 
 ## Development status
-Initial branch setup and protocol helper only; no app deployment yet. Run `node --test web/test/*.test.ts` with Node 24. No actual Navidrome account is required for these tests. User must validate deployment on the actual UGREEN NAS and TVs before claiming real-device support.
+Backend API and in-memory session authentication implemented; browser UI and Docker packaging are not yet implemented. Five automated tests pass against a local mock server, including ranged media delivery using synthetic bytes. No live server or real device has been tested. Run `node --test web/test/*.test.ts` with Node 24. No actual Navidrome account is required for these tests. User must validate deployment on the actual UGREEN NAS and TVs before claiming real-device support.
+
+## Developer API
+Use Node 24 and a Navidrome server you administer. Set `NAVIDROME_URL` to the fixed server URL, then run `node web/src/server/main.ts`. The default port is 8080. Serve through an HTTPS reverse proxy retaining the original Host header; session cookies default to Secure. For isolated local HTTP testing only, set `INSECURE_HTTP=1`. The backend must not be exposed to untrusted networks without TLS. Sessions expire after 24 hours and restart invalidates them; credentials are kept in bounded process memory, not persisted or returned to clients.
+
+- POST /api/login JSON username/password; POST /api/logout; GET /api/session
+- GET /api/albums?offset=0&limit=50; GET /api/album?id=...
+- GET /api/search?q=...&offset=0&limit=50
+- GET /api/stream?id=... (single HTTP byte range supported); GET /api/cover?id=...
+- GET /api/health
+
+The API never accepts a destination URL from a client. Upstream redirects are denied. Keep a trusted Navidrome server URL (HTTPS whenever traffic leaves the trusted LAN). Only the explicit media endpoints can return media data; no arbitrary API forwarding. Do not log request URLs containing upstream authentication tokens. Authentication is deliberately basic in this development milestone: global login rate limit and per-process session limit; production hardening and live testing remain outstanding.
