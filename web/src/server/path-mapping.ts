@@ -2,7 +2,8 @@
 // Read-only mapping of an upstream song ID to an explicitly mounted library.
 // This is not a write authorization or proof of embedded metadata identity.
 import {constants} from 'node:fs';
-import {lstat,open,realpath} from 'node:fs/promises';
+import {lstat,open,realpath,type FileHandle} from 'node:fs/promises';
+import type {BigIntStats} from 'node:fs';
 import {resolve} from 'node:path';
 import {validateMapping,mappedPath,sameCanonicalPath,type PathMappingConfig} from './path-policy.ts';
 export type {PathMappingConfig} from './path-policy.ts';
@@ -10,6 +11,8 @@ import type {Credentials,Navidrome} from './navidrome.ts';
 import {LibraryError} from './library.ts';
 
 const fail=(message:string,status=409):never=>{throw new LibraryError(status,message);};
+type VerifiedFile={file:FileHandle;mapping:{id:string;reportedPath:unknown;mappedPath:string;relativePath:string;size:number;extension:string;readOnly:true};catalog:{title:unknown;artist:unknown;album:unknown}};
+const unchanged=(before:BigIntStats,after:BigIntStats)=>after.isFile()&&after.nlink===1n&&after.dev===before.dev&&after.ino===before.ino&&after.size===before.size&&after.mtimeNs===before.mtimeNs&&after.ctimeNs===before.ctimeNs;
 export class PathMapping {
   private readonly policy:ReturnType<typeof validateMapping>;
   private active=false;
@@ -22,11 +25,14 @@ export class PathMapping {
     if(!user||user.username!==auth.username||user.adminRole!==true)return fail('Metadata preview requires a Navidrome administrator.',403);
   }
   async preview(upstream:Navidrome,auth:Credentials,id:string){
+    return this.withVerifiedFile(upstream,auth,id,async value=>value.mapping);
+  }
+  async withVerifiedFile<T>(upstream:Navidrome,auth:Credentials,id:string,work:(value:VerifiedFile)=>Promise<T>):Promise<T>{
     if(this.active)return fail('Another metadata mapping check is running.',503);
     this.active=true;
-    try{return await this.check(upstream,auth,id);}finally{this.active=false;}
+    try{return await this.check(upstream,auth,id,work);}finally{this.active=false;}
   }
-  private async check(upstream:Navidrome,auth:Credentials,id:string){
+  private async check<T>(upstream:Navidrome,auth:Credentials,id:string,work:(value:VerifiedFile)=>Promise<T>){
     await this.requireAdmin(upstream,auth);
     const response=await upstream.json('getSong',auth,{id});
     const song=response.song as Record<string,unknown>|null;
@@ -51,10 +57,12 @@ export class PathMapping {
       const file=await open(target,constants.O_RDONLY|(process.platform==='win32'?0:constants.O_NOFOLLOW|constants.O_NONBLOCK));
       try{
         const actual=await file.stat({bigint:true});
-        if(!actual.isFile()||actual.nlink!==1n||actual.dev!==before.dev||actual.ino!==before.ino||actual.size!==before.size||actual.mtimeNs!==before.mtimeNs||actual.ctimeNs!==before.ctimeNs||!sameCanonicalPath(await realpath(target),target))return fail('Mapped file changed during validation.');
+        if(!unchanged(before,actual)||!sameCanonicalPath(await realpath(target),target))return fail('Mapped file changed during validation.');
         if(actual.size!==BigInt(size))return fail('File size differs from Navidrome. Rescan and verify the path.');
+        const result=await work({file,mapping:{id,reportedPath:song.path,mappedPath:target,relativePath:tail.join('/'),size,extension,readOnly:true},catalog:{title:song.title,artist:song.artist,album:song.album}});
+        if(!unchanged(before,await file.stat({bigint:true}))||!unchanged(before,await lstat(target,{bigint:true}))||!sameCanonicalPath(await realpath(target),target))return fail('Mapped file changed during verification.');
+        return result;
       }finally{await file.close();}
-      return {id,reportedPath:song.path,mappedPath:target,relativePath:tail.join('/'),size,extension,readOnly:true};
     }catch(error){
       if(error instanceof LibraryError)throw error;
       // Never forward raw filesystem errors (which may contain paths).

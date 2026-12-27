@@ -2,9 +2,12 @@
 services:
   primuse-web:
     environment:
+      METADATA_TAG_PREVIEW: "${METADATA_TAG_PREVIEW:-0}"
       METADATA_SOURCE_PREFIX: "${METADATA_SOURCE_PREFIX:?Set Navidrome real-path prefix}"
       METADATA_MOUNT_ROOT: "/metadata-music"
       METADATA_NAVIDROME_USER: "${METADATA_NAVIDROME_USER:?Set allowed Navidrome administrator}"
+    tmpfs:
+      - /tmp:size=192m,mode=1777
     volumes:
       - type: bind
         source: "${METADATA_MUSIC_HOST_PATH:?Set host music library}"

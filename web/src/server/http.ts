@@ -9,6 +9,7 @@ import { LibraryError, playlists, playlistDetail, favoriteList, setFavorite, cre
 import { ScrobbleLedger } from './scrobbles.ts';
 import { serveFrontend } from './static.ts';
 import { PathMapping, type PathMappingConfig } from './path-mapping.ts';
+import { TagPreview } from './tag-preview.ts';
 import { MotionBridge } from './motion.ts';
 import { readLyrics } from '../core/lyrics.ts';
 import { searchParameters } from '../core/subsonic.ts';
@@ -48,12 +49,13 @@ function safeOrigin(req: IncomingMessage) {
   }
 }
 
-export function createApp(options: {navidromeURL: string; secureCookie?: boolean; frontendRoot?: string; canvasBridgeURL?: string; pathMapping?: PathMappingConfig; loopbackOnly?: boolean}) {
+export function createApp(options: {navidromeURL: string; secureCookie?: boolean; frontendRoot?: string; canvasBridgeURL?: string; pathMapping?: PathMappingConfig; loopbackOnly?: boolean; tagPreview?: boolean}) {
   const upstream = new Navidrome(options.navidromeURL);
   const sessions = new Sessions();
   const motion=options.canvasBridgeURL?new MotionBridge(options.canvasBridgeURL):null;
   const scrobbles = new ScrobbleLedger();
   const pathMapping=options.pathMapping?new PathMapping(options.pathMapping):null;
+  const tagPreview=options.tagPreview&&pathMapping?new TagPreview(pathMapping):null;
   // Global bounded login protection, not based on untrusted forwarding headers.
   let loginWindow = Date.now(), loginAttempts = 0;
   const secure = options.secureCookie ?? true;
@@ -94,6 +96,7 @@ export function createApp(options: {navidromeURL: string; secureCookie?: boolean
       if (!auth) throw new HttpError(401,'Sign in required');
       if (req.method === 'POST') {
         switch(url.pathname) {
+          case '/api/metadata/tags/preview':{if(!tagPreview)throw new HttpError(404,'Tag preview is disabled');return send(res,200,await tagPreview.read(upstream,auth,idParam(url.searchParams),await readJSON(req)));}
           case '/api/favorite':return send(res,200,await setFavorite(upstream,auth,await readJSON(req)));
           case '/api/playlists/create':return send(res,200,await createPlaylist(upstream,auth,await readJSON(req)));
           case '/api/playlists/rename':return send(res,200,await renamePlaylist(upstream,auth,await readJSON(req)));
@@ -107,6 +110,8 @@ export function createApp(options: {navidromeURL: string; secureCookie?: boolean
         case '/api/playlists': {const {offset,limit}=page(url.searchParams);return send(res,200,await playlists(upstream,auth,offset,limit));}
         case '/api/playlist':return send(res,200,await playlistDetail(upstream,auth,idParam(url.searchParams)));
         case '/api/favorites': {const {offset,limit}=page(url.searchParams);return send(res,200,await favoriteList(upstream,auth,offset,limit));}
+        case '/api/metadata/tags/status':return send(res,200,{available:!!tagPreview&&(pathMapping?.available(auth)??false),readOnly:true});
+        case '/api/metadata/tags':{if(!tagPreview)throw new HttpError(404,'Tag preview is disabled');return send(res,200,await tagPreview.read(upstream,auth,idParam(url.searchParams)));}
         case '/api/metadata/status':return send(res,200,{available:pathMapping?.available(auth)??false,readOnly:true});
         case '/api/metadata/preview': {
           if(!pathMapping)throw new HttpError(404,'Metadata preview is disabled');

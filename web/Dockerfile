@@ -1,4 +1,5 @@
 FROM node:24-bookworm-slim AS build
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-mutagen && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY web/package*.json ./
 RUN npm ci --no-audit --no-fund
@@ -6,6 +7,7 @@ COPY web/ ./
 RUN npm test && npm run build
 
 FROM node:24-bookworm-slim AS runtime
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-mutagen && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 ENV NODE_ENV=production PORT=8080
 COPY --from=build --chown=node:node /app/dist ./dist

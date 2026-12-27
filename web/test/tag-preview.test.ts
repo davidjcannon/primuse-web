@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,writeFile,readFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createServer,type Server} from 'node:http';
+import {spawnSync} from 'node:child_process';
+import {createApp} from '../src/server/http.ts';
+import {pythonCommand,pythonArgs} from '../src/server/tag-preview.ts';
+import {silentM4A as fixture} from './fixtures/silent-m4a.ts';
+const available=spawnSync(pythonCommand,[...pythonArgs,'-c','import mutagen.mp4']).status===0;
+async function listen(server:Server){await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));const address=server.address();if(!address||typeof address==='string')throw Error('Missing address');return 'http://127.0.0.1:'+address.port;}
+test('M4A tag preview verifies changed tags, unchanged media and original file, rejects stale revisions',{skip:!available},async t=>{
+  const root=await mkdtemp(join(tmpdir(),'primuse-tag-test-')),path=join(root,'test.m4a');
+  await writeFile(path,fixture);
+  const cover=spawnSync(pythonCommand,[...pythonArgs,'-c','from mutagen.mp4 import MP4,MP4Cover; import sys,base64; audio=MP4(sys.argv[1]);audio.tags["covr"]=[MP4Cover(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l2sAAAAASUVORK5CYII="),MP4Cover.FORMAT_PNG)];audio.tags["aART"]=["Demo album artist"];audio.save()',path]);
+  assert.equal(cover.status,0);
+  const original=await readFile(path);
+  let artist='Demo artist';
+  const upstream=createServer((req,res)=>{
+    const u=new URL(req.url??'/','http://mock.invalid');
+    const data=u.pathname.endsWith('getUser.view')?{user:{username:'owner',adminRole:true}}:u.pathname.endsWith('getSong.view')?{song:{id:'s1',path:'/music/test.m4a',size:original.length,title:'First test track',artist,album:'Test album'}}:{};
+    res.end(JSON.stringify({'subsonic-response':{status:'ok',...data}}));
+  });
+  const app=createApp({navidromeURL:await listen(upstream),secureCookie:false,pathMapping:{sourcePrefix:'/music',mountRoot:root,username:'owner'},tagPreview:true});
+  const base=await listen(app);
+  t.after(async()=>{for(const s of [app,upstream])await new Promise<void>(r=>s.close(()=>r()));await rm(root,{recursive:true,force:true});});
+  const login=await fetch(base+'/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:'owner',password:'test'})});
+  const cookie=login.headers.get('set-cookie')!.split(';')[0];
+  const headers={Cookie:cookie,'Content-Type':'application/json'};
+  const read=()=>fetch(base+'/api/metadata/tags?id=s1',{headers});
+  const preview=(revision:string,changes:unknown)=>fetch(base+'/api/metadata/tags/preview?id=s1',{method:'POST',headers,body:JSON.stringify({revision,changes})});
+  assert.equal((await fetch(base+'/api/metadata/tags?id=s1')).status,401);
+  const response=await read();
+  assert.equal(response.status,200);
+  const info=await response.json();
+  assert.deepEqual(info.before.genres,['Rock','Metal']);
+  assert.deepEqual(info.before.title,['First test track']);
+  const propose=await preview(info.revision,{genres:['Rock','Metal','Hardcore']});
+  assert.equal(propose.status,200,await propose.clone().text());
+  const edited=await propose.json();
+  assert.equal(edited.verified,true);
+  assert.deepEqual(edited.after.genres,['Rock','Metal','Hardcore']);
+  assert.deepEqual(edited.after.title,['First test track']);
+  assert.deepEqual(edited.after.albumArtist,['Demo album artist']);
+  assert.deepEqual(await readFile(path),original);
+  assert.equal((await preview('a'.repeat(64),{title:['New']})).status,409);
+  assert.equal((await preview(info.revision,{unknown:['invalid']})).status,400);
+  assert.equal((await preview(info.revision,{title:[]})).status,400);
+  assert.equal((await preview(info.revision,{comment:['Unicode: 東京']})).status,200);
+  assert.equal((await fetch(base+'/api/metadata/tags/apply?id=s1',{method:'POST',headers,body:'{}'})).status,404);
+  artist='Wrong';
+  assert.equal((await read()).status,409);
+  assert.deepEqual(await readFile(path),original);
+});

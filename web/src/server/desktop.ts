@@ -52,7 +52,7 @@ export async function saveDesktopMapping(file:string,mapping:PathMappingConfig|n
   await saveSettings(file,{navidromeURL:previous.navidromeURL,...(mapping?{pathMapping:checkedMapping(mapping)}:{})});
 }
 export function createDesktopApp(navidromeURL:string,frontendRoot=fileURLToPath(new URL('../../dist/',import.meta.url)),pathMapping?:PathMappingConfig){
-  return createApp({navidromeURL:validateDesktopURL(navidromeURL),frontendRoot,secureCookie:false,loopbackOnly:true,pathMapping});
+  return createApp({navidromeURL:validateDesktopURL(navidromeURL),frontendRoot,secureCookie:false,loopbackOnly:true,pathMapping,tagPreview:!!pathMapping});
 }
 async function askURL(previous:string|null){
   const prompt=createInterface({input:process.stdin,output:process.stdout});
