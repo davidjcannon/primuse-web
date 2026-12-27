@@ -4,43 +4,43 @@ Independent AGPL-3.0-only web port built from the Primuse fork. Upstream native 
 
 ## Architecture
 - React/TypeScript browser UI, with distinct desktop/mobile/TV layouts.
-- Node.js backend serving the built frontend on the NAS or local PC. The current preview uses a fixed, server-configured Navidrome URL. The target architecture is source-agnostic: Navidrome must be optional, and users can configure zero, one or multiple music sources through the app. Start with Navidrome/OpenSubsonic and SMB; do not require any particular source type. Source connectors run through a validated backend boundary, with credentials protected on the backend and never persisted in browser storage or logs.
+- Node.js backend serving the built frontend on the NAS or local PC. Navidrome/OpenSubsonic is the sole initial catalog and playback source. Keep source-specific code isolated to allow additional sources later, but defer standalone SMB browsing, scanning and mixed-source libraries. SMB is initially an optional file-access layer for editing the original files indexed by Navidrome (similar to desktop music clients that map server paths to local/network paths). Keep credentials on the backend, never in browser storage or logs.
 - Bounded, on-demand server paging; no full-catalog in-memory arrays.
-- Metadata writes are later, opt-in and restricted to configured music mounts; validate canonical paths and verify identity before changing files, then request rescan.
+- Treat safe direct file access and single-track tag editing as foundational. Writes are opt-in, restricted to configured music roots and authorized administrators, and require identity checks, explicit preview/confirmation, backup, verification and rollback before requesting a Navidrome rescan.
 - Docker first; optional Windows shell; no Apple Music, CarPlay or Apple Watch.
 - UI must be distinctly branded. Avoid reusing app icons/third-party assets without verifying their separate rights.
 
 ## Roadmap
 - [ ] M1: secure server configuration, authentication, ping, paged album/search browsing, playback/queue, Docker, tests.
-- [ ] M1a (next foundation priority): dedicated Settings menu and multi-source architecture; optional Navidrome/OpenSubsonic and direct SMB sources, source management, unified library/search/playback, and source-independent application access.
+- [ ] M1a (next foundation priority): dedicated Settings menu, Navidrome connection configuration, SMB/UNC or mounted music path mapping, and safe single-track metadata editing of the files Navidrome indexes (with preview, backup, rollback and rescan).
 - [x] M2: playlists, groups, favorites and scrobbling (browser-local groups; live-server acceptance pending).
 - [x] M3: synced lyrics, artwork and configurable authorized motion artwork URLs, playback offsets (live bridge and device acceptance pending).
-- [ ] M4: smart playlists and tag editing with path mapping, preview and rollback.
+- [ ] M4: advanced library tools: direct smart playlist management, bulk tag/genre editing and advanced metadata/artwork/lyrics management using the M1a safe file-access and write foundation.
 - [ ] M5: TV remote navigation, mobile PWA and optional Windows wrapper.
 - [ ] M6: deployment and real-device acceptance with user; stable release requires approval.
 
-## Settings and multi-source foundation (M1a — planned)
+## Settings and Navidrome file-editing foundation (M1a — planned)
 
-This extends the web preview beyond a Navidrome-only client. Implement before expanding source-dependent advanced library tools. The existing single-Navidrome preview remains usable until migration is complete.
+Focus the initial product on Navidrome. Use SMB to access the same audio files Navidrome already indexes, not as a second music library. This keeps playlists, streaming, search, play counts and scrobbling on Navidrome and avoids duplicate catalogs or unnecessary scanning. Design the connector boundary for future expansion without implementing additional sources now.
 
 ### Settings
 - [ ] Add an accessible Settings screen/menu for desktop and mobile, with keyboard/TV navigation as platform support evolves.
-- [ ] Music Sources: add, test, edit, enable/disable and remove independently configured sources; show connection and scan status; support multiple instances of each supported type.
+- [ ] Navidrome connection: configure server address, test the connection, and manage sign-in without requiring manual environment-file edits in the normal PC workflow. Keep secure deployment configuration and backend-only credentials.
+- [ ] Music file access: configure/test a path mapping from Navidrome's reported file path to a Windows UNC share, mapped drive accessible to the backend, or a NAS/Docker-mounted music root. Allow music playback without configuring file access; tag editing is disabled until a mapping is verified.
 - [ ] General and Appearance: app preferences, theme and layout options.
-- [ ] Playback: global playback preferences, saved-offset toggle and playback quality where the active source supports it.
-- [ ] Library and Integrations: scan controls, metadata options, lyrics/motion artwork and scrobbling settings, with unsupported options hidden or clearly disabled.
-- [ ] Persist non-secret preferences and source definitions appropriately; keep source credentials protected by the backend and separate from browser-accessible settings.
+- [ ] Playback, Library and Integrations: global playback preferences, saved-offset toggle, scan controls, metadata options, lyrics/motion artwork and scrobbling settings, with unsupported options hidden or clearly disabled.
+- [ ] Persist non-secret preferences and mapping settings appropriately; use OS-managed share authentication or protected backend credential storage, never browser-stored SMB passwords.
 
-### Source architecture and first connectors
-- [ ] Decouple application access and session identity from Navidrome authentication; permit opening the app and Settings with no configured music source.
-- [ ] Define a common source adapter interface and capabilities for connectivity, catalog browsing, search, streaming, artwork and lyrics, with source-specific actions (favorites, playlists, scrobbling, metadata writes) exposed only where supported.
-- [ ] Migrate the existing Navidrome/OpenSubsonic connector to the adapter interface without losing existing functionality; allow multiple independent servers/accounts.
-- [ ] Implement direct SMB share support through the backend: hostname/share/path, credentials, connection test, bounded incremental/full library scanning, track metadata and embedded/sidecar artwork and lyrics, and seekable playback. Begin with read-only access; no tag or file writes until M4 safety requirements are met.
-- [ ] Build a bounded unified catalog with source-scoped track IDs, source filters, combined browsing/search and mixed-source playback queues. Handle unavailable sources independently and avoid unbounded catalog materialization.
-- [ ] Support secure source configuration without creating an unrestricted proxy or exposing credentials; apply source access permissions and restrict filesystem/network access to authorized configured sources.
-- [ ] Verify no-source startup, Navidrome-only, SMB-only, multiple Navidrome/SMB sources together, and unavailable-source recovery with automated tests and live acceptance.
+### File access and safe tag editing
+- [ ] Extend the existing read-only metadata mapping preview to support Windows UNC paths (e.g. `\\\\192.168.1.200\\Music\\Library`) and mapped drives, while retaining POSIX/Docker mount mappings. Resolve the actual share/directory and permissions for the backend process, not the browser.
+- [ ] Use Navidrome's Report Real Path support to map an exact song ID to the underlying file. Require explicitly allowed roots, segment-aware path mapping, administrator authorization, file identity and size checks, no traversal or escaping through symlinks/reparse points, and no arbitrary client-supplied filesystem paths.
+- [ ] Read existing tags from M4A/AAC, MP3 and FLAC and show them in a single-track editor accessible from library and playlist views without leaving the current list. Include title, artist, album, album artist, genre, year, track/disc number and other supported fields; preserve unrelated tags, artwork and audio data.
+- [ ] Implement a safe write transaction: preview changes, require explicit confirmation, detect concurrent external changes, make a recoverable backup, use a verified safe replacement strategy on the configured filesystem/share, re-read and verify the result, and support rollback. Disable writes on unsupported filesystems or if safety checks fail; never silently overwrite or discard tags.
+- [ ] Request an authorized Navidrome rescan after successful writes and refresh displayed metadata. Handle failed rescans separately from successful file edits. Never require a direct Navidrome database modification.
+- [ ] Validate Windows UNC over SMB and NAS-mounted library workflows with temporary test files and then opt-in live acceptance, including disconnects, read-only permissions, mismatches, backup/rollback and preservation of existing metadata. Test normal Navidrome playback with file access disabled.
+- [ ] Keep catalog, playlists and playback operations source-aware internally so more source connectors can be added later. Standalone SMB library ingestion, SMB-only playback, multi-source aggregation and source-independent application access are explicitly deferred.
 
-Navidrome and SMB are the only initial source targets; other protocols and music servers can be added later using the same adapter contract. The Settings screen, source management and SMB support are not implemented in the current preview.
+Single-track tag editing is a priority in M1a; bulk editing and advanced metadata features follow in M4. Settings, Windows UNC mapping and metadata writes remain unimplemented in the current preview. The existing read-only POSIX path mapping is the starting point.
 
 ## Native reference map
 - `PrimuseKit/Sources/PrimuseKit/Streaming/SubsonicStreamResolver.swift`: salted token authentication and stream compatibility.
@@ -53,7 +53,7 @@ Navidrome and SMB are the only initial source targets; other protocols and music
 The first runnable browser player is implemented (album browsing, song search, playback, seeking UI, volume, play album, bounded queue with add/remove/clear, logout). Twenty-nine automated unit/integration tests pass, along with Chromium player and PWA smoke tests against a local mock server using synthetic silent WAV audio. The production frontend build and TypeScript check pass. Docker recipe and Compose are supplied, but the image has not been built in this environment. No live server or real device has been tested. Run `npm test` from this directory with Node 24. No actual Navidrome account is required for these tests. User must validate deployment on the actual UGREEN NAS and TVs before claiming real-device support.
 
 ## Developer API (current Navidrome-only preview)
-Until M1a is implemented, use Node 24 and a Navidrome server you administer. Set `NAVIDROME_URL` to the fixed server URL, then run `node web/src/server/main.ts`. The default port is 8080. Serve through an HTTPS reverse proxy retaining the original Host header; session cookies default to Secure. For isolated local HTTP testing only, set `INSECURE_HTTP=1`. The backend must not be exposed to untrusted networks without TLS. Sessions expire after 24 hours and restart invalidates them; credentials are kept in bounded process memory, not persisted or returned to clients.
+Use Node 24 and a Navidrome server you administer. The current preview configures the connection via environment variables. Set `NAVIDROME_URL` to the fixed server URL, then run `node web/src/server/main.ts`. The default port is 8080. Serve through an HTTPS reverse proxy retaining the original Host header; session cookies default to Secure. For isolated local HTTP testing only, set `INSECURE_HTTP=1`. The backend must not be exposed to untrusted networks without TLS. Sessions expire after 24 hours and restart invalidates them; credentials are kept in bounded process memory, not persisted or returned to clients.
 
 - POST /api/login JSON username/password; POST /api/logout; GET /api/session
 - GET /api/albums?offset=0&limit=50; GET /api/album?id=...
