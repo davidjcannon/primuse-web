@@ -48,7 +48,7 @@ function safeOrigin(req: IncomingMessage) {
   }
 }
 
-export function createApp(options: {navidromeURL: string; secureCookie?: boolean; frontendRoot?: string; canvasBridgeURL?: string; pathMapping?: PathMappingConfig}) {
+export function createApp(options: {navidromeURL: string; secureCookie?: boolean; frontendRoot?: string; canvasBridgeURL?: string; pathMapping?: PathMappingConfig; loopbackOnly?: boolean}) {
   const upstream = new Navidrome(options.navidromeURL);
   const sessions = new Sessions();
   const motion=options.canvasBridgeURL?new MotionBridge(options.canvasBridgeURL):null;
@@ -62,6 +62,8 @@ export function createApp(options: {navidromeURL: string; secureCookie?: boolean
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Referrer-Policy','no-referrer');
     try {
+      // Desktop mode rejects DNS-rebinding and non-loopback Host headers.
+      if(options.loopbackOnly&&(req.socket.localAddress!=='127.0.0.1'||req.headers.host!=='127.0.0.1:'+req.socket.localPort))throw new HttpError(403,'Local desktop access only');
       const url = new URL(req.url ?? '/', 'http://app.invalid');
       if (options.frontendRoot && !url.pathname.startsWith('/api/')) {
         if (await serveFrontend(req,res,url.pathname,options.frontendRoot)) return;
