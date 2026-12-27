@@ -4,11 +4,13 @@ import {createRoot} from 'react-dom/client';
 import type {album} from '../server/catalog.ts';
 import {ApiError,request,mediaURL} from './api.ts';
 import {emptyQueue,enqueue,playFrom,remove,select,MAX_QUEUE,type Song,type Queue} from './queue.ts';
+import {newListening,resetSample,sample,type Listening} from './listening.ts';
 import './style.css';
 
 type Album=ReturnType<typeof album>;
-type Page={kind:'albums'}|{kind:'search';query:string}|{kind:'album';id:string};
-type Results={albums:Album[];songs:Song[];title:string;hasMore:boolean};
+type Playlist={id:string;name:string;owner:string;songCount:number;coverArt:string;editable:boolean};
+type Page={kind:'albums'}|{kind:'search';query:string}|{kind:'album';id:string}|{kind:'playlists'}|{kind:'playlist';id:string}|{kind:'favorites'};
+type Results={albums:Album[];songs:Song[];title:string;hasMore:boolean;playlists?:Playlist[];playlist?:Playlist};
 const PAGE=30;
 const time=(seconds:number)=>Number.isFinite(seconds)?Math.floor(seconds/60)+':'+String(Math.floor(seconds%60)).padStart(2,'0'):'0:00';
 
@@ -44,8 +46,54 @@ function Library({user,onSignOut}:{user:string;onSignOut:()=>void}){
   const [playing,setPlaying]=useState(false),[position,setPosition]=useState(0),[duration,setDuration]=useState(0),[volume,setVolume]=useState(0.8),[notice,setNotice]=useState('');
   const audio=useRef<HTMLAudioElement>(null), active=useRef<Queue>(emptyQueue),playGeneration=useRef(0);
   const current=queue.tracks[queue.index];
+  const [writeBusy,setWriteBusy]=useState(false),[playlistName,setPlaylistName]=useState(''),[addSong,setAddSong]=useState<Song|null>(null),[targets,setTargets]=useState<Playlist[]>([]),[selectedTarget,setSelectedTarget]=useState(''),[targetOffset,setTargetOffset]=useState(0),[targetMore,setTargetMore]=useState(false);
+  const [scrobbleEnabled,setScrobbleEnabled]=useState(false);
+  const listening=useRef<Listening|null>(null);
+  const scrobbleRef=useRef(false);
+  const post=<T,>(path:string,body:unknown)=>request<T>(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const receipt=(el:HTMLAudioElement)=>{
+    const state=listening.current;
+    if(!scrobbleRef.current||!state||el.paused||el.seeking||el.readyState<2)return;
+    if(sample(state,el.currentTime,performance.now(),el.duration,el.playbackRate)){
+      void post<{status:string}>('scrobble',{id:state.id,playId:state.playId,time:state.startedAt}).then(x=>{if(x.status==='uncertain')setNotice('Scrobble could not be confirmed; it will not be retried automatically.');}).catch(()=>setNotice('Scrobble could not be confirmed; it will not be retried automatically.'));
+    }
+  };
+  function setScrobble(value:boolean){scrobbleRef.current=value;setScrobbleEnabled(value);if(!value)listening.current=null;}
+  function beginListening(){
+    const song=active.current.tracks[active.current.index];
+    if(scrobbleRef.current&&song&&!listening.current){
+      // getRandomValues works on local HTTP too, unlike secure-context randomUUID.
+      const bytes=crypto.getRandomValues(new Uint8Array(16));const h=[...bytes].map(x=>x.toString(16).padStart(2,'0')).join('');
+      listening.current=newListening(song.id,h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20),Date.now());
+    }
+    if(listening.current)resetSample(listening.current);
+  }
+  async function favorite(song:Song){
+    if(writeBusy)return;setWriteBusy(true);
+    try{const {song:updated}=await post<{song:Song}>('favorite',{id:song.id,starred:!song.starred});
+      setResult(r=>r?{...r,songs:page.kind==='favorites'&&!updated.starred?r.songs.filter(s=>s.id!==updated.id):r.songs.map(s=>s.id===updated.id?updated:s)}:r);
+      const q={...active.current,tracks:active.current.tracks.map(s=>s.id===updated.id?updated:s)};changeQueue(q);
+    }catch(e){setNotice(e instanceof Error?e.message:'Favorite change failed');}finally{setWriteBusy(false);}
+  }
+  async function savePlaylist(e:FormEvent){
+    e.preventDefault();if(writeBusy||!playlistName.trim())return;setWriteBusy(true);
+    try{const p=result?.playlist;if(page.kind==='playlist'&&p)await post('playlists/rename',{id:p.id,originalName:p.name,name:playlistName});else await post('playlists/create',{name:playlistName});
+      setPlaylistName('');setReload(x=>x+1);
+    }catch(e){setNotice(e instanceof Error?e.message:'Playlist change failed');}finally{setWriteBusy(false);}
+  }
+  async function loadTargets(song:Song,offset=0){
+    setAddSong(song);setTargets([]);setSelectedTarget('');setTargetOffset(offset);setTargetMore(false);
+    try{const data=await request<{playlists:Playlist[];hasMore:boolean}>('playlists?offset='+offset+'&limit=100');setTargets(data.playlists.filter(p=>p.editable));setTargetMore(data.hasMore);}
+    catch(e){setNotice(e instanceof Error?e.message:'Unable to load playlists');}
+  }
+  async function confirmAddition(){
+    if(!addSong||!selectedTarget||writeBusy)return;
+    setWriteBusy(true);
+    try{const data=await post<{alreadyPresent:boolean}>('playlists/add',{id:selectedTarget,songId:addSong.id});setNotice(data.alreadyPresent?'Song already belongs to this playlist.':'Added to playlist.');setAddSong(null);if(page.kind==='playlist'&&page.id===selectedTarget)setReload(x=>x+1);}
+    catch(e){setNotice(e instanceof Error?e.message:'Unable to add song');}finally{setWriteBusy(false);}
+  }
   useEffect(()=>{if(audio.current)audio.current.volume=0.8;},[]);
-  const navigate=(next:Page)=>{setOffset(0);setPage(next);};
+  const navigate=(next:Page)=>{setOffset(0);setPage(next);setPlaylistName('');};
   useEffect(()=>{
     const controller=new AbortController();let alive=true;
     setLoading(true);setError('');setResult(null);
@@ -54,6 +102,9 @@ function Library({user,onSignOut}:{user:string;onSignOut:()=>void}){
       let next:Results;
       if(page.kind==='albums'){const res=await request<{albums:Album[];hasMore:boolean}>('albums?'+params,{signal:controller.signal});next={...res,songs:[],title:'Recently added'};}
       else if(page.kind==='search'){params.set('q',page.query);const res=await request<{songs:Song[];hasMore:boolean}>('search?'+params,{signal:controller.signal});next={...res,albums:[],title:'Results for “'+page.query+'”'};}
+      else if(page.kind==='favorites'){const res=await request<{songs:Song[];hasMore:boolean}>('favorites?'+params,{signal:controller.signal});next={...res,albums:[],title:'Favorite songs'};}
+      else if(page.kind==='playlists'){const res=await request<{playlists:Playlist[];hasMore:boolean}>('playlists?'+params,{signal:controller.signal});next={...res,albums:[],songs:[],title:'Playlists'};}
+      else if(page.kind==='playlist'){const res=await request<{playlist:Playlist;songs:Song[];truncated:boolean}>('playlist?'+new URLSearchParams({id:page.id}),{signal:controller.signal});next={albums:[],songs:res.songs,title:res.playlist.name,playlist:res.playlist,hasMore:false};if(res.truncated&&alive)setError('This playlist was capped at 5,000 tracks.');}
       else{const res=await request<{album:Album;songs:Song[];truncated:boolean}>('album?'+new URLSearchParams({id:page.id}),{signal:controller.signal});next={albums:[],songs:res.songs,title:res.album.title||'Album',hasMore:false};if(res.truncated&&alive)setError('This album was capped at 5,000 tracks.');}
       if(alive)setResult(next);
     };
@@ -62,7 +113,7 @@ function Library({user,onSignOut}:{user:string;onSignOut:()=>void}){
   },[page,offset,reload]); // onSignOut is an inline callback; navigation owns request lifetime.
   const play=useCallback((next:Queue)=>{
     const song=next.tracks[next.index],el=audio.current;if(!song||!el)return;
-    const generation=++playGeneration.current;
+    const generation=++playGeneration.current;listening.current=null;
     active.current=next;setQueue(next);setNotice('');setPosition(0);setDuration(0);
     el.src=mediaURL('stream',song.id);el.load();
     void el.play().catch(e=>{if(generation===playGeneration.current && e?.name!=='AbortError')setNotice('Playback could not start. Press Play to retry.');});
@@ -73,16 +124,19 @@ function Library({user,onSignOut}:{user:string;onSignOut:()=>void}){
   function toggle(){const el=audio.current;if(!el)return;if(active.current.index<0&&active.current.tracks.length){play(select(active.current,0));return;}if(el.paused){void el.play().catch(()=>setNotice('Unable to play this file.'));}else el.pause();}
   async function logout(){try{await request('logout',{method:'POST'});audio.current?.pause();onSignOut();}catch{setNotice('Sign out failed. Try again.');}}
   function search(e:FormEvent){e.preventDefault();if(query.trim())navigate({kind:'search',query:query.trim()});}
-  return <div className="app"><aside className="sidebar"><Brand/><nav><button className={page.kind!=='search'?'selected':''} onClick={()=>navigate({kind:'albums'})}>▦ <span>Albums</span></button><button className={queueOpen?'selected':''} onClick={()=>setQueueOpen(!queueOpen)}>☷ <span>Queue</span> <small>{queue.tracks.length||''}</small></button></nav><div className="account"><span>{user}</span><button onClick={logout}>Sign out</button><Legal/></div></aside>
+  return <div className="app"><aside className="sidebar"><Brand/><nav><button className={page.kind==='albums'||page.kind==='album'?'selected':''} onClick={()=>navigate({kind:'albums'})}>▦ <span>Albums</span></button><button className={page.kind==='playlists'||page.kind==='playlist'?'selected':''} onClick={()=>navigate({kind:'playlists'})}>☷ <span>Playlists</span></button><button className={page.kind==='favorites'?'selected':''} onClick={()=>navigate({kind:'favorites'})}>♡ <span>Favorites</span></button><button className={queueOpen?'selected':''} onClick={()=>setQueueOpen(!queueOpen)}>☷ <span>Queue</span> <small>{queue.tracks.length||''}</small></button></nav><div className="account"><label className="scrobble-setting"><input type="checkbox" checked={scrobbleEnabled} onChange={e=>setScrobble(e.target.checked)}/> Scrobble listens</label><span>{user}</span><button onClick={logout}>Sign out</button><Legal/></div></aside>
   <div className="main"><header><form className="search" onSubmit={search}><label className="sr-only" htmlFor="search">Search tracks</label><input id="search" value={query} maxLength={512} onChange={e=>setQuery(e.target.value)} placeholder="Search your tracks"/><button type="submit" aria-label="Search">Search</button></form></header>
-  <main className="content"><div className="heading">{page.kind==='album'&&<button onClick={()=>navigate({kind:'albums'})}>← Albums</button>}<h1>{result?.title??(page.kind==='albums'?'Recently added':page.kind==='search'?'Search':'Album')}</h1>{result?.songs.length&&page.kind==='album'?<button className="primary" onClick={()=>play(playFrom(result.songs,0))}>▶ Play album</button>:null}</div>
+  <main className="content"><div className="heading">{(page.kind==='album'||page.kind==='playlist')&&<button onClick={()=>navigate({kind:page.kind==='playlist'?'playlists':'albums'})}>← Back</button>}<h1>{result?.title??(page.kind==='albums'?'Recently added':page.kind==='search'?'Search':'Album')}</h1>{result?.songs.length&&(page.kind==='album'||page.kind==='playlist')?<button className="primary" onClick={()=>play(playFrom(result.songs,0))}>▶ Play all</button>:null}</div>
   {loading&&<p role="status">Loading…</p>}{error&&<div className="error" role="alert">{error} <button onClick={()=>setReload(x=>x+1)}>Retry</button></div>}
-  {result&&<>{result.albums.length>0&&<div className="album-grid">{result.albums.map(a=><button key={a.id} className="album-card" onClick={()=>navigate({kind:'album',id:a.id})}><Cover id={a.coverArt}/><strong>{a.title||'Untitled'}</strong><span>{a.artist||'Unknown artist'}</span></button>)}</div>}
-  {result.songs.length>0&&<div className="tracks">{result.songs.map((s,i)=><div className={'track '+(s.id===current?.id?'active':'')} key={s.id+'-'+i}><button className="track-play" onClick={()=>play(playFrom(result.songs,i))} aria-label={'Play '+s.title}><Cover id={s.coverArt}/><span><strong>{s.title}</strong><small>{s.artist} {page.kind==='search'&&s.album?' · '+s.album:''}</small></span></button><span className="track-duration">{time(s.duration)}</span><button className="icon-button" aria-label={'Add '+s.title+' to queue'} onClick={()=>add([s])}>＋</button></div>)}</div>}
-  {!result.albums.length&&!result.songs.length&&!error&&<p>No results found.</p>}
-  {page.kind!=='album'&&<div className="pagination"><button disabled={offset===0} onClick={()=>setOffset(x=>Math.max(0,x-PAGE))}>Previous</button><span>Page {offset/PAGE+1}</span><button disabled={!result.hasMore} onClick={()=>setOffset(x=>x+PAGE)}>Next</button></div>}</>}
+  {result&&<>{(page.kind==='playlists'||(page.kind==='playlist'&&result.playlist?.editable))&&<form className="playlist-form" onSubmit={savePlaylist}><input aria-label={page.kind==='playlist'?'New playlist name':'Playlist name'} placeholder={page.kind==='playlist'?'Rename playlist':'New playlist name'} value={playlistName} onChange={e=>setPlaylistName(e.target.value)} maxLength={160}/><button disabled={writeBusy||!playlistName.trim()}>{page.kind==='playlist'?'Rename':'Create playlist'}</button></form>}
+  {result.playlists&&<div className="playlist-list">{result.playlists.map(p=><button className="playlist-item" key={p.id} onClick={()=>navigate({kind:'playlist',id:p.id})}><Cover id={p.coverArt}/><span><strong>{p.name}</strong><small>{p.songCount} songs · {p.editable?'Editable':'Read-only'}</small></span></button>)}</div>}
+  {result.albums.length>0&&<div className="album-grid">{result.albums.map(a=><button key={a.id} className="album-card" onClick={()=>navigate({kind:'album',id:a.id})}><Cover id={a.coverArt}/><strong>{a.title||'Untitled'}</strong><span>{a.artist||'Unknown artist'}</span></button>)}</div>}
+  {result.songs.length>0&&<div className="tracks">{result.songs.map((s,i)=><div className={'track '+(s.id===current?.id?'active':'')} key={s.id+'-'+i}><button className="track-play" onClick={()=>play(playFrom(result.songs,i))} aria-label={'Play '+s.title}><Cover id={s.coverArt}/><span><strong>{s.title}</strong><small>{s.artist} {page.kind==='search'&&s.album?' · '+s.album:''}</small></span></button><span className="track-duration">{time(s.duration)}</span><button className="icon-button" disabled={writeBusy} aria-label={(s.starred?'Unfavorite ':'Favorite ')+s.title} aria-pressed={s.starred} onClick={()=>void favorite(s)}>{s.starred?'♥':'♡'}</button><button className="icon-button" aria-label={'Add '+s.title+' to playlist'} onClick={()=>void loadTargets(s)}>≡＋</button><button className="icon-button" aria-label={'Add '+s.title+' to queue'} onClick={()=>add([s])}>＋</button></div>)}</div>}
+  {!result.albums.length&&!result.songs.length&&!result.playlists?.length&&!error&&<p>No results found.</p>}
+  {page.kind!=='album'&&page.kind!=='playlist'&&<div className="pagination"><button disabled={offset===0} onClick={()=>setOffset(x=>Math.max(0,x-PAGE))}>Previous</button><span>Page {offset/PAGE+1}</span><button disabled={!result.hasMore} onClick={()=>setOffset(x=>x+PAGE)}>Next</button></div>}</>}
   </main></div>
   {queueOpen&&<aside className="queue"><div className="heading"><h2>Queue</h2><button onClick={()=>setQueueOpen(false)} aria-label="Close queue">×</button></div>{queue.tracks.length===0?<p>Your queue is empty.</p>:queue.tracks.map((s,i)=><div key={i} className={'track '+(i===queue.index?'active':'')}><button className="track-play" onClick={()=>play(select(active.current,i))}><Cover id={s.coverArt}/><span><strong>{s.title}</strong><small>{s.artist}</small></span></button>{i>queue.index&&<button aria-label={'Remove '+s.title} onClick={()=>changeQueue(remove(active.current,i))}>×</button>}</div>)}{queue.tracks.length>0&&<button onClick={()=>{playGeneration.current++;audio.current?.pause();if(audio.current){audio.current.removeAttribute('src');audio.current.load();}changeQueue(emptyQueue);setPosition(0);setDuration(0);setNotice('');}}>Clear queue</button>}</aside>}
-  <footer className="player"><audio ref={audio} preload="metadata" onPlay={()=>setPlaying(true)} onPause={()=>setPlaying(false)} onEnded={()=>{setPlaying(false);skip(1);}} onTimeUpdate={e=>setPosition(e.currentTarget.currentTime)} onDurationChange={e=>setDuration(Number.isFinite(e.currentTarget.duration)?e.currentTarget.duration:0)} onError={()=>{if(audio.current?.getAttribute('src'))setNotice('This track could not be played. Try another track.');}}/><div className="now"><Cover id={current?.coverArt??''}/><div><strong>{current?.title??'Nothing playing'}</strong><small>{current?.artist??'Choose a track'}</small></div></div><div className="transport"><div className="controls"><button disabled={queue.index<=0} onClick={()=>skip(-1)} aria-label="Previous track">⏮</button><button className="play" disabled={!queue.tracks.length} onClick={toggle} aria-label={playing?'Pause':'Play'}>{playing?'Ⅱ':'▶'}</button><button disabled={queue.index>=queue.tracks.length-1} onClick={()=>skip(1)} aria-label="Next track">⏭</button></div><div className="seek"><span>{time(position)}</span><input type="range" aria-label="Playback position" min={0} max={duration||1} step={0.1} value={Math.min(position,duration)} disabled={!duration} onChange={e=>{if(audio.current)audio.current.currentTime=Number(e.target.value);setPosition(Number(e.target.value));}}/><span>{time(duration)}</span></div></div><div className="volume"><label>Volume <input type="range" aria-label="Volume" min={0} max={1} step={0.01} value={volume} onChange={e=>{const value=Number(e.target.value);setVolume(value);if(audio.current)audio.current.volume=value;}}/></label><button onClick={()=>setQueueOpen(x=>!x)}>Queue</button></div>{notice&&<div role="status" className="notice">{notice}<button onClick={()=>setNotice('')} aria-label="Dismiss notification">×</button></div>}</footer></div>;
+  {addSong&&<div className="playlist-overlay"><section className="playlist-dialog" role="dialog" aria-label="Add to playlist"><h2>Add to playlist</h2><p>{addSong.title}</p><select aria-label="Choose playlist" value={selectedTarget} onChange={e=>setSelectedTarget(e.target.value)}><option value="">Choose an editable playlist</option>{targets.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select><div className="pagination"><button disabled={!targetOffset} onClick={()=>void loadTargets(addSong,Math.max(0,targetOffset-100))}>Previous</button><button disabled={!targetMore} onClick={()=>void loadTargets(addSong,targetOffset+100)}>Next</button></div><div className="dialog-actions"><button onClick={()=>setAddSong(null)}>Cancel</button><button className="primary" disabled={writeBusy||!selectedTarget} onClick={()=>void confirmAddition()}>Add song</button></div></section></div>}
+  <footer className="player"><audio ref={audio} preload="metadata" onPlay={()=>{setPlaying(true);beginListening();}} onPause={()=>{setPlaying(false);if(listening.current)resetSample(listening.current);}} onSeeking={()=>{if(listening.current)resetSample(listening.current);}} onWaiting={()=>{if(listening.current)resetSample(listening.current);}} onEnded={()=>{setPlaying(false);skip(1);}} onTimeUpdate={e=>{setPosition(e.currentTarget.currentTime);receipt(e.currentTarget);}} onDurationChange={e=>setDuration(Number.isFinite(e.currentTarget.duration)?e.currentTarget.duration:0)} onError={()=>{if(audio.current?.getAttribute('src'))setNotice('This track could not be played. Try another track.');}}/><div className="now"><Cover id={current?.coverArt??''}/><div><strong>{current?.title??'Nothing playing'}</strong><small>{current?.artist??'Choose a track'}</small></div></div><div className="transport"><div className="controls"><button disabled={queue.index<=0} onClick={()=>skip(-1)} aria-label="Previous track">⏮</button><button className="play" disabled={!queue.tracks.length} onClick={toggle} aria-label={playing?'Pause':'Play'}>{playing?'Ⅱ':'▶'}</button><button disabled={queue.index>=queue.tracks.length-1} onClick={()=>skip(1)} aria-label="Next track">⏭</button></div><div className="seek"><span>{time(position)}</span><input type="range" aria-label="Playback position" min={0} max={duration||1} step={0.1} value={Math.min(position,duration)} disabled={!duration} onChange={e=>{if(audio.current)audio.current.currentTime=Number(e.target.value);setPosition(Number(e.target.value));}}/><span>{time(duration)}</span></div></div><div className="volume"><label>Volume <input type="range" aria-label="Volume" min={0} max={1} step={0.01} value={volume} onChange={e=>{const value=Number(e.target.value);setVolume(value);if(audio.current)audio.current.volume=value;}}/></label><button onClick={()=>setQueueOpen(x=>!x)}>Queue</button></div>{notice&&<div role="status" className="notice">{notice}<button onClick={()=>setNotice('')} aria-label="Dismiss notification">×</button></div>}</footer></div>;
 }
 createRoot(document.getElementById('root')!).render(<App/>);

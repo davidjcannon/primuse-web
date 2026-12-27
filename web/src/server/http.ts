@@ -5,6 +5,8 @@ import { pipeline } from 'node:stream/promises';
 import { Navidrome, UpstreamError } from './navidrome.ts';
 import { Sessions, sessionCookie, sessionId } from './sessions.ts';
 import { albumResult, albumDetail, searchResult } from './catalog.ts';
+import { LibraryError, playlists, playlistDetail, favoriteList, setFavorite, createPlaylist, renamePlaylist, addToPlaylist } from './library.ts';
+import { ScrobbleLedger } from './scrobbles.ts';
 import { serveFrontend } from './static.ts';
 import { searchParameters } from '../core/subsonic.ts';
 
@@ -46,6 +48,7 @@ function safeOrigin(req: IncomingMessage) {
 export function createApp(options: {navidromeURL: string; secureCookie?: boolean; frontendRoot?: string}) {
   const upstream = new Navidrome(options.navidromeURL);
   const sessions = new Sessions();
+  const scrobbles = new ScrobbleLedger();
   // Global bounded login protection, not based on untrusted forwarding headers.
   let loginWindow = Date.now(), loginAttempts = 0;
   const secure = options.secureCookie ?? true;
@@ -82,8 +85,21 @@ export function createApp(options: {navidromeURL: string; secureCookie?: boolean
       }
       const auth = sessions.get(currentId);
       if (!auth) throw new HttpError(401,'Sign in required');
+      if (req.method === 'POST') {
+        switch(url.pathname) {
+          case '/api/favorite':return send(res,200,await setFavorite(upstream,auth,await readJSON(req)));
+          case '/api/playlists/create':return send(res,200,await createPlaylist(upstream,auth,await readJSON(req)));
+          case '/api/playlists/rename':return send(res,200,await renamePlaylist(upstream,auth,await readJSON(req)));
+          case '/api/playlists/add':return send(res,200,await addToPlaylist(upstream,auth,await readJSON(req)));
+          case '/api/scrobble':return send(res,200,await scrobbles.submit(upstream,auth,await readJSON(req)));
+          default:throw new HttpError(404,'Not found');
+        }
+      }
       if (req.method !== 'GET') throw new HttpError(405,'Method not allowed');
       switch (url.pathname) {
+        case '/api/playlists': {const {offset,limit}=page(url.searchParams);return send(res,200,await playlists(upstream,auth,offset,limit));}
+        case '/api/playlist':return send(res,200,await playlistDetail(upstream,auth,idParam(url.searchParams)));
+        case '/api/favorites': {const {offset,limit}=page(url.searchParams);return send(res,200,await favoriteList(upstream,auth,offset,limit));}
         case '/api/session': return send(res,200,{username:auth.username});
         case '/api/search': {
           const {offset,limit}=page(url.searchParams), q=url.searchParams.get('q') ?? '';
@@ -136,7 +152,7 @@ export function createApp(options: {navidromeURL: string; secureCookie?: boolean
       }
     } catch(error) {
       if (res.headersSent || res.destroyed) { res.destroy(); return; }
-      if (error instanceof HttpError) send(res,error.status,{error:error.message});
+      if (error instanceof HttpError || error instanceof LibraryError) send(res,error.status,{error:error.message});
       else if (error instanceof UpstreamError) send(res,error.status,{error:error.status===401?'Music server rejected credentials':'Music server request failed'});
       else send(res,500,{error:'Internal server error'});
     }

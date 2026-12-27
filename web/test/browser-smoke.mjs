@@ -12,10 +12,18 @@ function wave(){
   data.write('RIFF');data.writeUInt32LE(data.length-8,4);data.write('WAVEfmt ',8);data.writeUInt32LE(16,16);data.writeUInt16LE(1,20);data.writeUInt16LE(1,22);data.writeUInt32LE(8000,24);data.writeUInt32LE(16000,28);data.writeUInt16LE(2,32);data.writeUInt16LE(16,34);data.write('data',36);data.writeUInt32LE(data.length-44,40);return data;
 }
 const wav=wave();
+let favorite=false;const playlist={id:"p1",name:"Demo playlist",owner:"demo",songCount:0,entry:[]};
 const mock=createServer((req,res)=>{
   const u=new URL(req.url,'http://mock.invalid');
   if(u.pathname.endsWith('stream.view')){const start=Number(req.headers.range?.match(/^bytes=(\d+)-/)?.[1]??0);const range=req.headers.range!==undefined;res.writeHead(range?206:200,{'Content-Type':'audio/wav','Content-Length':wav.length-start,'Accept-Ranges':'bytes',...(range?{'Content-Range':'bytes '+start+'-'+(wav.length-1)+'/'+wav.length}:{})});return res.end(wav.subarray(start));}
-  const data=u.pathname.endsWith('getAlbumList2.view')?{albumList2:{album:[album]}}:u.pathname.endsWith('getAlbum.view')?{album}:u.pathname.endsWith('search3.view')?{searchResult3:{song:songs}}:{};
+  if(u.pathname.endsWith('/star.view'))favorite=true;
+  if(u.pathname.endsWith('/unstar.view'))favorite=false;
+  songs[0].starred=favorite?'2026-12-26':undefined;
+  if(u.pathname.endsWith('/updatePlaylist.view')){
+    if(u.searchParams.has('name'))playlist.name=u.searchParams.get('name');
+    if(u.searchParams.has('songIdToAdd')){playlist.entry.push(songs.find(s=>s.id===u.searchParams.get('songIdToAdd')));playlist.songCount=playlist.entry.length;}
+  }
+  const data=u.pathname.endsWith('/getSong.view')?{song:songs.find(s=>s.id===u.searchParams.get('id'))}:u.pathname.endsWith('/getStarred2.view')?{starred2:{song:favorite?[songs[0]]:[]}}:u.pathname.endsWith('/getPlaylists.view')?{playlists:{playlist:[playlist]}}:u.pathname.endsWith('/getPlaylist.view')?{playlist}:u.pathname.endsWith('getAlbumList2.view')?{albumList2:{album:[album]}}:u.pathname.endsWith('getAlbum.view')?{album}:u.pathname.endsWith('search3.view')?{searchResult3:{song:songs}}:{};
   res.setHeader('Content-Type','application/json');res.end(JSON.stringify({'subsonic-response':{status:'ok',...data}}));
 });
 const listen=async s=>{await new Promise(r=>s.listen(0,'127.0.0.1',r));return 'http://127.0.0.1:'+s.address().port;};
@@ -40,12 +48,28 @@ try{
   await page.getByRole('button',{name:'Search',exact:true}).click();
   await page.getByRole('heading',{name:/Results for/}).waitFor();
   await page.getByRole('button',{name:'Play First test track'}).waitFor();
+  await page.getByRole('button',{name:'Favorite First test track',exact:true}).click();
+  await page.getByRole('button',{name:'Unfavorite First test track',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Add First test track to playlist',exact:true}).click();
+  await page.getByLabel('Choose playlist').selectOption('p1');
+  await page.getByRole('button',{name:'Add song',exact:true}).click();
+  await page.getByRole('dialog',{name:'Add to playlist'}).waitFor({state:'hidden'});
+  await page.getByRole('button',{name:/Playlists/}).click();
+  await page.getByRole('button',{name:/Demo playlist/}).click();
+  await page.getByRole('button',{name:'Play First test track'}).waitFor();
+  await page.getByLabel('New playlist name').fill('Renamed playlist');
+  await page.getByRole('button',{name:'Rename',exact:true}).click();
+  await page.getByRole('heading',{name:'Renamed playlist'}).waitFor();
+  await page.getByRole('button',{name:/Favorites/}).click();
+  await page.getByRole('button',{name:'Unfavorite First test track',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Unfavorite First test track',exact:true}).click();
+  await page.getByText('No results found.').waitFor();
   await page.setViewportSize({width:390,height:844});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
   await page.getByRole('button',{name:'Sign out'}).click();
   await page.getByRole('button',{name:'Sign in'}).waitFor();
   assert.deepEqual(errors,[]);
-  console.log('Browser smoke: login, album, audio playback, next, queue, search, mobile width, logout passed');
+  console.log('Browser smoke: login, album, audio playback, next, queue, search, favorites, playlist addition and rename, mobile width, logout passed');
 }finally{
   await browser?.close();
   if(app)await new Promise(r=>app.close(r));
