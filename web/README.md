@@ -248,7 +248,11 @@ node --test test/windows-write-helper.test.ts test/desktop.test.ts test/tag-writ
 To exercise the same confirmed-save integration test on SMB, set the root to
 an existing disposable, writable test share directory. The test creates a
 unique subfolder, synthetic silent fixture and backup directory, uses a mock
-Navidrome server and removes its own subfolder afterward:
+Navidrome server and removes its own subfolder only after all assertions pass.
+A failed SMB test keeps its isolated subfolder for inspection. The Windows
+writer uses a non-dot-prefixed `primuse-<transaction>.stage` filename to avoid
+SMB servers marking the replacement track hidden. It still verifies hashes,
+permissions, file attributes and timestamp separately before committing:
 ```cmd
 set "PRIMUSE_TEST_SMB_ROOT=\\NAS\Share\DisposableTest"
 node --test test/tag-write.test.ts
